@@ -268,7 +268,7 @@ class DialerActivity : ComponentActivity() {
             null -> Triple(false, "Checking…", null)
             CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
             CallAudioBridge.Status.STOPPED -> if (needsWifi && !DeviceHealth.isOnWifi(this)) Triple(false, "Connect to Wi-Fi once to start it; mobile data works after that.", "Start") else Triple(false, "Set up, but stopped.", "Start")
-            CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time pairing with Wireless debugging.", "Set up")
+            CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup so the AI can talk on calls. We guide you step by step.", "Set up")
         }
         val isDefault = isDefaultDialer()
         if (isDefault && dialerBlocked()) setDialerBlocked(false)
@@ -441,11 +441,64 @@ class DialerActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
             return
         }
+        // If the app was paired before (so it holds WRITE_SECURE_SETTINGS), turn on the hidden
+        // Developer options itself, so the user never has to find and tap "Build number 7 times".
+        enableDeveloperOptionsIfAllowed()
+        showAudioSetupGuide()
+    }
+
+    private fun developerOptionsOn(): Boolean =
+        runCatching { Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1 }.getOrDefault(false)
+
+    private fun enableDeveloperOptionsIfAllowed() {
+        if (developerOptionsOn()) return
+        if (checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) return
+        runCatching { Settings.Global.putInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1) }
+    }
+
+    /**
+     * One plain-language dialog that sends the user straight to the right screen. A non-technical
+     * user only has to tap one button and then type the 6-digit code into the VaaniFlow bar that
+     * slides down from the top. We start the pairing listener first, so that bar is ready at once.
+     */
+    private fun showAudioSetupGuide() {
+        if (isFinishing) return
         PairingService.start(this)
-        val wirelessDebugging = Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS")
-        val target = if (wirelessDebugging.resolveActivity(packageManager) != null) wirelessDebugging else Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-        runCatching { startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast("Open Settings, then Developer options, then Wireless debugging") }
-        toast("Turn on Wireless debugging, tap \"Pair device with pairing code\", then use the VaaniFlow notification")
+        val devOn = developerOptionsOn()
+        val steps = if (devOn) {
+            "1.  Turn ON \"Wireless debugging\".\n" +
+                "2.  Tap \"Pair device with pairing code\". A 6-digit code appears.\n" +
+                "3.  A VaaniFlow bar drops down from the top of the screen. Tap it and type that 6-digit code.\n\n" +
+                "That's it — this is a one-time step. Nothing else changes on your phone."
+        } else {
+            "First we need to switch on a hidden menu, just once:\n\n" +
+                "1.  On the next screen, scroll down and tap \"Build number\" 7 times (it says \"You are now a developer\").\n" +
+                "2.  Go back, open \"Developer options\" → \"Wireless debugging\" and turn it ON.\n" +
+                "3.  Tap \"Pair device with pairing code\", then type the 6-digit code into the VaaniFlow bar that drops down from the top.\n\n" +
+                "We'll open the right screen for you now."
+        }
+        val button = if (devOn) "Open Wireless debugging" else "Open settings"
+        AlertDialog.Builder(this)
+            .setTitle("Set up AI call audio")
+            .setMessage(steps)
+            .setPositiveButton(button) { _, _ -> openAudioSetupScreen(devOn) }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    /** Opens the most specific screen the phone offers: wireless debugging, else dev options, else about-phone. */
+    private fun openAudioSetupScreen(devOn: Boolean) {
+        val targets = buildList {
+            if (devOn) add(Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS"))
+            add(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            if (!devOn) {
+                add(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) // "About phone", where Build number lives
+                add(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+        val target = targets.firstOrNull { it.resolveActivity(packageManager) != null } ?: targets.last()
+        runCatching { startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("Open phone Settings, then search for \"Wireless debugging\"") }
     }
 
     private fun scanPairingQr() {

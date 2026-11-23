@@ -42,7 +42,7 @@ class PairingService : Service() {
 
     private fun begin() {
         createChannel()
-        val notification = status("Open Settings › Developer options › Wireless debugging › Pair device with pairing code")
+        val notification = status("In Settings, turn on Wireless debugging, then tap \"Pair device with pairing code\". Keep this open — type the 6-digit code here.")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
         } else {
