@@ -55,6 +55,8 @@ export interface CallAgentOptions {
   sendBookingLink?(args: { phoneNumber?: string; patientName?: string }): Promise<string>;
   /** Conversation so far, when the call is handed over from another agent mid-call. */
   history?: TranscriptLine[];
+  /** The AI placed this call to ring back someone whose call was missed a moment ago. */
+  callback?: boolean;
   onMessage(message: AgentMessage): void;
   onHangup(): void;
   onEnded(): void;
@@ -176,7 +178,7 @@ export class GeminiCallAgent {
       ? `[The line was switched to you during the call. Conversation so far:\n${history
           .map((l) => `${l.role === "caller" ? "Caller" : "You"}: ${l.text}`)
           .join("\n")}\nContinue from here without greeting again; if the caller was waiting, say sorry for the pause in a few words.${this.callerHint()}]`
-      : `[The call has just been answered. Greet the caller now.${this.callerHint()}]`;
+      : openingCue(this.options, this.callerHint());
     this.session.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
   }
 
@@ -305,6 +307,17 @@ export class GeminiCallAgent {
 }
 
 /** System instructions for an agent, shared by Gemini Live and the speech pipeline. */
+/** What the model is told when the line opens, so it speaks first. */
+export function openingCue(o: Pick<CallAgentOptions, "callback" | "businessName" | "ownerName">, callerHint: string): string {
+  if (!o.callback) return `[The call has just been answered. Greet the caller now.${callerHint}]`;
+  const who = o.businessName?.trim() || o.ownerName;
+  return (
+    `[This is a call back. This person called ${who} a minute ago and nobody could pick up, so you called them back and they have just answered. ` +
+    `Greet them, say you are calling from ${who} because you missed their call (in Hindi, for example: "Namaste, ${who} se baat kar rahe hain, aapki call miss ho gayi thi"), ` +
+    `and ask how you can help. If they say they didn't call or it's a wrong number, apologise briefly and end the call.${callerHint}]`
+  );
+}
+
 export function buildInstructions(o: Pick<CallAgentOptions, "mode" | "businessName" | "ownerName" | "about" | "sendBookingLink">): string {
   return o.mode === "receptionist"
     ? receptionistPrompt(o.businessName?.trim() || o.ownerName, o.about, Boolean(o.sendBookingLink))

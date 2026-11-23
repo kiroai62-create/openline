@@ -31,19 +31,20 @@ messages, sends booking links, and hands conversations to staff when needed.
 | **Dashboard** (`/console`) | Admin: customers, plans, billing, phones, AI providers, live calls, developers. Customer: overview, WhatsApp inbox, business info, phones, plan & billing. Light and dark mode, mobile friendly. |
 | **WhatsApp automation** | Each business links its own number by QR (Linked devices). AI replies from the business info in Hindi, Hinglish or English, human hand-off, per-chat AI pause, staff replies from the inbox or phone, quick replies, fallback message, booking links after calls. |
 | **AI providers** | Gemini Live for calls; Gemini, Groq, Cloudflare Workers AI, OpenRouter, Cerebras, Mistral, Sarvam or any OpenAI-compatible API for chat and the speech pipeline. Automatic failover and a **Test** button per key. |
-| **Phone app** (`android/`) | A full dialer like the Google Phone app: favourites, recents, contacts, T9 keypad, call screen (mute, speaker, Bluetooth, hold, add call, swap, merge, dual SIM), incoming call notifications and missed calls. The **VaaniFlow AI** tab decides when the AI may answer. |
+| **Phone app** (`android/`) | Works next to the phone's own dialer (no default-app change): the **VaaniFlow AI** tab decides when the AI may answer, a floating **Give to AI** button over the call screen, AI callback for missed calls, restart without Wi-Fi where the phone allows it. Also favourites, recents, contacts and a keypad. |
 | **Voice API** | Place, answer and control calls over REST, signed webhooks, stream call audio to your own agents over WebSockets (raw PCM or Twilio Media Streams). |
 | **SaaS** | Customers, plans, licences, minutes, Razorpay billing, audit log. See [SAAS.md](SAAS.md). |
 
 ## Personal calls stay personal
 
-The phone app is the default phone app, so the owner can keep using their own phone:
+The phone's own dialer stays the phone app, so the owner keeps using their phone as before:
 
 - **Ring first, then AI**: the phone rings for N seconds; if nobody answers, the AI picks up silently.
 - **Saved contacts always ring normally** and never reach the AI (checked on the phone, contacts never leave it).
 - **SIM the AI handles**: on dual-SIM phones the personal SIM rings normally.
 - **Business hours**: outside them the AI answers instantly.
-- **Let AI answer / Take over** buttons on the call screen, and **Turn AI off** in the notification.
+- **Give to AI** floating button over the call screen, **Take over** in the notification, and **Turn AI off**.
+- **Missed calls**: if a call the AI could answer ends unanswered, the AI calls the number back about 15 s later.
 
 The phone sends its decision with each incoming call (`"ai": "now" | "after:<s>" | "never"`) and
 the server follows it.
@@ -79,8 +80,8 @@ cd android && ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/
 ./gradlew :app:testDebugUnitTest -Droborazzi.test.record=true   # screenshots of the screens
 ```
 
-Install it on an Android 10+ phone with the SIM, set it as the phone app, then scan the pairing QR
-from **Phones** in the dashboard. Details: [android/README.md](android/README.md).
+Install it on an Android 12+ phone with the SIM, scan the pairing QR from **Phones** in the
+dashboard and pair Wireless debugging once on Wi-Fi. The phone's own dialer stays the phone app. Details: [android/README.md](android/README.md).
 
 ## Repository
 

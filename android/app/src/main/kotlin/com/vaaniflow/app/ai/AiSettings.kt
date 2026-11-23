@@ -13,7 +13,8 @@ import java.util.concurrent.CopyOnWriteArraySet
 /**
  * When may VaaniFlow AI answer an incoming call? Decided on the phone, so the owner's contacts never
  * leave the device. The decision travels to the server as the "ai" field of the call events:
- * "now", "after:<seconds>" (ring for the owner first) or "never" (a personal call).
+ * "now", "after:<seconds>" (ring for the owner first) or "never" (a personal call). The "callback"
+ * field says whether the AI may call back such a call if it is missed.
  */
 object AiSettings {
     enum class Mode(val label: String) {
@@ -35,6 +36,8 @@ object AiSettings {
         val closeMinute: Int = 19 * 60,
         /** Calendar.DAY_OF_WEEK values the business is open. */
         val openDays: Set<Int> = setOf(2, 3, 4, 5, 6, 7),
+        /** A call the AI may answer that nobody picked up: the AI calls the caller back at once. */
+        val callbackMissed: Boolean = true,
     )
 
     data class Decision(val wire: String, val reason: String) {
@@ -57,6 +60,7 @@ object AiSettings {
             openMinute = p.getInt("openMinute", 10 * 60),
             closeMinute = p.getInt("closeMinute", 19 * 60),
             openDays = p.getStringSet("openDays", null)?.mapNotNull { it.toIntOrNull() }?.toSet() ?: setOf(2, 3, 4, 5, 6, 7),
+            callbackMissed = p.getBoolean("callbackMissed", true),
         )
     }
 
@@ -70,6 +74,7 @@ object AiSettings {
             .putInt("openMinute", s.openMinute)
             .putInt("closeMinute", s.closeMinute)
             .putStringSet("openDays", s.openDays.map { it.toString() }.toSet())
+            .putBoolean("callbackMissed", s.callbackMissed)
             .apply()
         listeners.forEach { it() }
     }

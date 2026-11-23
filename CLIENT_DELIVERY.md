@@ -138,30 +138,39 @@ Har client ki apni key hone se ek client ki calls doosre client ki limit nahi kh
 
 Phone **Wi-Fi** pe ho aur charger lagao.
 
-1. **APK install:** APK phone pe bhejo, kholo, aur "Unknown apps" ki ijazat do.
-2. **Default phone app:** app kholte hi upar banner → **Set as default** (ya **VaaniFlow AI** tab →
-   Setup → Default phone app → **Set**). Contacts aur call history ki permission bhi do.
-   - Vivo/Oppo/Xiaomi pe "Restricted setting" aaye to **Settings → Apps → (app) → ⋮ → Allow
-     restricted settings**, phir dobara try karo.
-3. **Server se jodna (license ke saath):**
+Phone **Android 12 ya naya** hona chahiye. Client ka default phone app **nahi** badalna hai: phone
+ka apna dialer hi call dikhata aur bajata hai, VaaniFlow peeche se AI wali calls sambhalta hai.
+
+1. **APK install:** APK phone pe bhejo, kholo, aur "Unknown apps" ki ijazat do. App jo permissions
+   maange (contacts, call history, phone, notifications) **Allow** karo.
+2. **Server se jodna (license ke saath):**
    - Laptop pe **client ke panel → Phones → Show pairing code**. Ye QR **client ke panel se hi**
      lena hai. Admin ke Connection page wala QR client se nahi judta.
    - App mein **VaaniFlow AI** tab → Setup → Connect to your workspace → **Scan QR**.
    - App pe dikhna chahiye: **"Licensed to <business> · <plan>"**. Client ke Phones page pe phone
      **Online** aana chahiye.
-4. **Call audio (ek baar):**
+3. **Call audio (ek baar, Wi-Fi pe):**
    - Developer options chalu karo: Settings → About phone → Build number pe 7 baar tap.
    - **VaaniFlow AI** tab → AI call audio → **Set up** → **Wireless debugging** on → **Pair device with pairing code**.
    - Notification mein **Enter code** dabao, 6-digit code daalo. "Call audio ready" aana chahiye.
-5. **Background:** **VaaniFlow AI** tab → Stay online → **Allow**. Vivo pe **Settings → Battery → Background power
+   - Iske baad app baaki sab ijazat khud le leta hai (calls dekhna, **Give to AI** button).
+4. **Background:** **VaaniFlow AI** tab → Stay online → **Allow**. Vivo pe **Settings → Battery → Background power
    consumption → (app) → Allow**. Doosre brands pe Autostart aur "No restrictions".
-6. **AI kab uthaye** (VaaniFlow AI tab):
+5. **AI kab uthaye** (VaaniFlow AI tab):
    - Sirf business ka phone hai: **AI answers instantly**.
    - Client ka apna phone hai: **Ring first, then AI** (pehle phone bajta hai, na uthaya to AI),
      **Saved contacts always ring normally** on, aur dual SIM ho to **SIM the AI handles** mein
      business SIM chuno. **Business hours** daalne pe band hone ke baad AI turant uthata hai.
+   - **Missed calls → AI calls back missed calls** (default on): koi call AI ke uthane se pehle kat
+     gayi ya kisi ne nahi uthayi, to ~15 second baad AI usi SIM se wapas call karta hai. Saved
+     contacts, decline ki hui calls aur hidden number ko nahi; ek number ko ghante mein ek baar.
+   - Call bajte waqt ya baat karte waqt screen pe **Give to AI** button aata hai (notification mein
+     bhi). Dabao to call AI le leta hai.
    - Notification mein **Turn AI off/on** se ek tap mein AI band/chalu.
-7. Phone ko charger pe lagakar rakh do.
+6. Phone ko charger pe lagakar rakh do.
+7. **Restart test:** phone restart karo, Wi-Fi band rakho, 2-3 minute ruko. App "Call audio ready"
+   dikhaye to theek. **"VaaniFlow AI is paused"** aaye to ye phone bina Wi-Fi ke helper start nahi
+   kar pata: restart ke baad ek baar koi bhi Wi-Fi (hotspot bhi) jodna padega. Client ko bata do.
 
 ---
 
@@ -171,6 +180,8 @@ Doosre phone se client ke SIM number pe call karo aur ye sab tick karo:
 
 - [ ] AI setting ke hisaab se uthata hai (instant: 1-2 second, ring first: chuni hui seconds ke baad), aur business ke naam se greeting deta hai
 - [ ] Saved contact se call aane pe phone normal bajta hai, AI nahi uthata
+- [ ] Ring first mein call bajte hi kaat do: ~15 second baad AI wapas call karta hai aur "aapki call miss ho gayi thi" bolta hai
+- [ ] Call bajte waqt **Give to AI** dabao: AI turant uthata hai
 - [ ] Clinic wale phone pe koi awaaz nahi aati
 - [ ] Timing, address aur doctor ke baare mein sahi jawab aata hai
 - [ ] Price poochne pe AI andaza nahi lagata ("doctor batayenge")

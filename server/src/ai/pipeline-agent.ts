@@ -1,6 +1,6 @@
 import { WebSocket, type RawData } from "ws";
 import type { AgentMessage, AgentStatus, CallAgentOptions, TranscriptLine } from "../agent/gemini-call-agent.js";
-import { buildInstructions } from "../agent/gemini-call-agent.js";
+import { buildInstructions, openingCue } from "../agent/gemini-call-agent.js";
 import { PHONE_RATE, rms } from "./audio.js";
 import type { AiRouter, ChatMessage, ChatTool, ProviderConfig } from "./router.js";
 
@@ -74,7 +74,7 @@ export class PipelineCallAgent {
       if (control.type === "start" && !this.live) {
         this.live = true;
         this.status = "live";
-        void this.respond(this.options.history?.length ? "[The line was switched to you during the call. Continue from the conversation so far without greeting again; if the caller was waiting, say sorry for the pause in a few words.]" : `[The call has just been answered. Greet the caller now.${this.callerHint()}]`, false);
+        void this.respond(this.options.history?.length ? "[The line was switched to you during the call. Continue from the conversation so far without greeting again; if the caller was waiting, say sorry for the pause in a few words.]" : openingCue(this.options, this.callerHint()), false);
       }
       if (control.type === "stop") this.stop();
     });

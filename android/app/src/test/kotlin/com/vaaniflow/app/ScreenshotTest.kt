@@ -44,9 +44,9 @@ class ScreenshotTest {
         PhoneData.CallEntry(4, "+919811122233", "Dr. Rao", CallLog.Calls.OUTGOING_TYPE, now - 3 * 3_600_000, 62, null, null),
         PhoneData.CallEntry(5, "+919833344455", "Rahul Mehta", CallLog.Calls.INCOMING_TYPE, now - 26 * 3_600_000, 310, null, null),
     )
-    private val setup = SetupState(isDefault = true, paired = true, connected = true, host = "voice.example.com", licence = "Licensed to Smile Dental · growth", audioDone = true, audioText = "Ready. AI calls stream silently to VaaniFlow.", batteryDone = false, batteryText = "Without this the phone drops offline after a few minutes.", batteryAction = "Allow")
-    private val state = HomeState(contacts, recents, listOf("sim1" to "SIM 1 · Jio", "sim2" to "SIM 2 · Airtel"), false, true, setup, AiSettings.Settings())
-    private val actions = HomeActions({}, {}, {}, {}, {}, {}, SetupActions({}, {}, {}, {}, { _, _, _ -> }, {}, { _, _ -> }), {})
+    private val setup = SetupState(paired = true, connected = true, host = "voice.example.com", licence = "Licensed to Smile Dental · growth", audioDone = true, audioText = "Ready. AI calls stream silently to VaaniFlow.", batteryDone = false, batteryText = "Without this the phone drops offline after a few minutes.", batteryAction = "Allow")
+    private val state = HomeState(contacts, recents, listOf("sim1" to "SIM 1 · Jio", "sim2" to "SIM 2 · Airtel"), false, setup, AiSettings.Settings())
+    private val actions = HomeActions({}, {}, {}, {}, {}, SetupActions({}, {}, {}, { _, _, _ -> }, {}, { _, _ -> }), {})
 
     private fun shot(name: String, tab: HomeTab, dial: String? = null, dark: Boolean = false, s: HomeState = state) {
         compose.setContent { VaaniTheme(dark = dark) { HomeScreen(s, actions, tab, dial) {} } }
@@ -59,9 +59,9 @@ class ScreenshotTest {
     @Test fun assistant() = shot("04-assistant", HomeTab.ASSISTANT)
     @Test fun recentsDark() = shot("05-recents-dark", HomeTab.RECENTS, dark = true)
     @Test fun dialpad() = shot("06-dialpad", HomeTab.RECENTS, dial = "2742")
-    @Test fun favouritesDark() = shot("07-favourites-dark", HomeTab.FAVOURITES, dark = true, s = state.copy(isDefaultDialer = false))
-    @Test fun blockedDark() = shot("08-blocked-dark", HomeTab.FAVOURITES, dark = true, s = state.copy(isDefaultDialer = false, dialerBlocked = true))
-    @Test fun dialerHelpDark() = shot("09-dialer-help-dark", HomeTab.FAVOURITES, dark = true, s = state.copy(isDefaultDialer = false, dialerBlocked = true, showDialerHelp = true))
+    @Test fun favouritesDark() = shot("07-favourites-dark", HomeTab.FAVOURITES, dark = true)
+    @Test fun permissionsDark() = shot("08-permissions-dark", HomeTab.FAVOURITES, dark = true, s = state.copy(missingPermissions = true))
+    @Test fun assistantSetup() = shot("09-assistant-setup", HomeTab.ASSISTANT, s = state.copy(setup = SetupState(audioText = "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", audioAction = "Set up", batteryText = "Without this the phone goes offline after a few minutes.", batteryAction = "Allow")))
     @Test fun assistantDark() = shot("10-assistant-dark", HomeTab.ASSISTANT, dark = true, s = state.copy(setup = setup.copy(batteryDone = true, batteryAction = null)))
     @Test fun contactsDark() = shot("11-contacts-dark", HomeTab.CONTACTS, dark = true)
     @Test fun dialpadDark() = shot("12-dialpad-dark", HomeTab.RECENTS, dial = "2742", dark = true)
@@ -86,6 +86,6 @@ class ScreenshotTest {
 }
 
 private fun HomeActions.copy(blockedNumbers: () -> List<String>) = HomeActions(
-    call, message, addContact, openContact, requestPermissions, setDefaultDialer, setup, saveAi,
-    openAppInfo, dialerHelp, allowFullScreen, star, isBlocked, setBlocked, blockedNumbers,
+    call, message, addContact, openContact, requestPermissions, setup, saveAi,
+    star, isBlocked, setBlocked, blockedNumbers,
 )

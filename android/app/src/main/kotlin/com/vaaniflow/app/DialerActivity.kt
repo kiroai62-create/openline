@@ -3,7 +3,6 @@ package com.vaaniflow.app
 import android.Manifest
 import android.app.AlertDialog
 import android.app.TimePickerDialog
-import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -57,13 +56,12 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * The phone app: favourites, recents, contacts and keypad like the Google dialer, plus the
- * VaaniFlow AI tab (when the AI answers, personal-call rules and the one-time setup).
+ * The VaaniFlow app: the AI tab (when the AI answers, personal-call rules and the one-time setup),
+ * plus favourites, recents, contacts and a keypad. The phone's own dialer stays the phone app.
  */
 class DialerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
-        private const val REQUEST_DIALER_ROLE = 1001
         private const val REQUEST_PERMISSIONS = 1002
         private const val REQUEST_NOTIFICATIONS = 1003
         private const val EXTRA_DEBUG_WS_URL = "debug_gateway_ws_url"
@@ -97,7 +95,7 @@ class DialerActivity : ComponentActivity() {
 
     private var home by mutableStateOf(HomeState())
     private var dialNumber by mutableStateOf<String?>(null)
-    private var initialTab = HomeTab.RECENTS
+    private var initialTab = HomeTab.ASSISTANT
     private var pairingMessage: String? = null
     private var audioStatus: CallAudioBridge.Status? = null
     private var needsWifi = false
@@ -135,9 +133,9 @@ class DialerActivity : ComponentActivity() {
             "assistant" -> HomeTab.ASSISTANT
             "contacts" -> HomeTab.CONTACTS
             "favourites" -> HomeTab.FAVOURITES
-            else -> if (!configStore.load().deviceToken.isNotBlank() && !isDefaultDialer()) HomeTab.ASSISTANT else HomeTab.RECENTS
+            "recents" -> HomeTab.RECENTS
+            else -> HomeTab.ASSISTANT
         }
-        applyDialIntent(intent)
         applyPairingIntent(intent)
         setContent {
             VaaniTheme {
@@ -151,7 +149,6 @@ class DialerActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyDebugGatewayConfig(intent)
-        applyDialIntent(intent)
         applyPairingIntent(intent)
     }
 
@@ -192,9 +189,7 @@ class DialerActivity : ComponentActivity() {
         },
         openContact = { c -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, PhoneData.contactUri(c))) }.onFailure { requestOrDial(c.numbers.first().number) } },
         requestPermissions = { requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS) },
-        setDefaultDialer = ::requestDialerRole,
         setup = SetupActions(
-            setDefault = ::requestDialerRole,
             scanQr = ::scanPairingQr,
             audio = { if (audioStatus == CallAudioBridge.Status.STOPPED) restartAudio() else startAudioSetup() },
             battery = ::requestBackgroundRunning,
@@ -207,8 +202,6 @@ class DialerActivity : ComponentActivity() {
             pickTime = { minute, done -> TimePickerDialog(this, { _, h, m -> done(h * 60 + m) }, minute / 60, minute % 60, false).show() },
         ),
         saveAi = { AiSettings.save(this, it); home = home.copy(ai = it); GatewayConnectionService.start(this) },
-        openAppInfo = ::openAppInfo,
-        allowFullScreen = ::openFullScreenSettings,
         star = { contact, starred ->
             io.execute {
                 runCatching {
@@ -220,13 +213,17 @@ class DialerActivity : ComponentActivity() {
         },
         isBlocked = { number -> com.vaaniflow.app.data.Blocking.isBlocked(this, number) },
         setBlocked = { number, blocked ->
-            io.execute {
-                if (blocked) com.vaaniflow.app.data.Blocking.block(this, number) else com.vaaniflow.app.data.Blocking.unblock(this, number)
-                runOnUiThread { toast(if (blocked) "Number blocked" else "Number unblocked") }
+            // Android lets only the default phone app write the blocked list, which stays the phone's dialer.
+            if (!com.vaaniflow.app.data.Blocking.canUse(this)) {
+                toast("Block numbers in your phone app")
+            } else {
+                io.execute {
+                    if (blocked) com.vaaniflow.app.data.Blocking.block(this, number) else com.vaaniflow.app.data.Blocking.unblock(this, number)
+                    runOnUiThread { toast(if (blocked) "Number blocked" else "Number unblocked") }
+                }
             }
         },
         blockedNumbers = { com.vaaniflow.app.data.Blocking.list(this) },
-        dialerHelp = { show -> home = home.copy(showDialerHelp = show) },
     )
 
     // ---- data -----------------------------------------------------------------------------
@@ -241,19 +238,6 @@ class DialerActivity : ComponentActivity() {
         }
     }
 
-    /** Android 14+ can switch off full-screen incoming calls for an app; then calls only show a notification. */
-    private fun fullScreenBlocked(): Boolean =
-        Build.VERSION.SDK_INT >= 34 && !getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
-
-    private fun openFullScreenSettings() {
-        val intent = Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", Uri.parse("package:$packageName"))
-        runCatching { startActivity(intent) }
-            .recoverCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
-            .onFailure { toast("Open Settings, then Apps, then VaaniFlow, then allow full-screen notifications") }
-    }
-
-    private fun isDefaultDialer() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_DIALER)
-
     private fun refreshSetup() {
         val config = configStore.load()
         val host = runCatching { Uri.parse(config.wsUrl).host }.getOrNull() ?: config.wsUrl
@@ -264,20 +248,18 @@ class DialerActivity : ComponentActivity() {
             else -> "Licence inactive: ${lic.message ?: "contact your provider"}"
         }
         val exempt = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-        val (audioDone, audioText, audioAction) = when (audioStatus) {
-            null -> Triple(false, "Checking…", null)
-            CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
-            CallAudioBridge.Status.STOPPED -> if (needsWifi && !DeviceHealth.isOnWifi(this)) Triple(false, "Connect to Wi-Fi once to start it; mobile data works after that.", "Start") else Triple(false, "Set up, but stopped.", "Start")
-            CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup so the AI can talk on calls. We guide you step by step.", "Set up")
+        val (audioDone, audioText, audioAction) = when {
+            // Seeing calls next to the phone's own dialer (MANAGE_ONGOING_CALLS) needs Android 12.
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> Triple(false, "AI calls need Android 12 or newer on this phone.", null)
+            else -> when (audioStatus) {
+                null -> Triple(false, "Checking…", null)
+                CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
+                CallAudioBridge.Status.STOPPED -> if (needsWifi && !DeviceHealth.isOnWifi(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, "Set up, but stopped.", "Start")
+                CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", "Set up")
+            }
         }
-        val isDefault = isDefaultDialer()
-        if (isDefault && dialerBlocked()) setDialerBlocked(false)
         home = home.copy(
-            isDefaultDialer = isDefault,
-            dialerBlocked = !isDefault && dialerBlocked(),
-            fullScreenBlocked = fullScreenBlocked(),
             setup = SetupState(
-                isDefault = isDefaultDialer(),
                 paired = config.deviceToken.isNotBlank(),
                 connected = GatewayRuntime.isConnected(),
                 host = host,
@@ -314,45 +296,6 @@ class DialerActivity : ComponentActivity() {
         if (requestCode == REQUEST_PERMISSIONS && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) pendingDial?.let(::requestOrDial)
         pendingDial = null
         if (requestCode == REQUEST_NOTIFICATIONS && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startAudioSetup()
-    }
-
-    @Deprecated("Deprecated in Android API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_DIALER_ROLE) {
-            // Android 13+ refuses the phone-app role for APKs installed outside an app store
-            // ("App was denied access to be default Phone app") until restricted settings are allowed.
-            if (!isDefaultDialer() && isSideloaded()) {
-                setDialerBlocked(true)
-                home = home.copy(showDialerHelp = true)
-            }
-            refreshSetup(); loadPhoneData()
-        }
-    }
-
-    private val prefs by lazy { getSharedPreferences("dialer_role", MODE_PRIVATE) }
-    private fun dialerBlocked() = prefs.getBoolean("blocked", false)
-    private fun setDialerBlocked(v: Boolean) = prefs.edit().putBoolean("blocked", v).apply()
-
-    /** True when the app wasn't installed by Google Play (or another store), so restricted settings apply. */
-    private fun isSideloaded(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-        val installer = runCatching { packageManager.getInstallSourceInfo(packageName).installingPackageName }.getOrNull()
-        return installer !in setOf("com.android.vending", "com.google.android.feedback")
-    }
-
-    private fun openAppInfo() {
-        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
-            .onFailure { toast("Open Settings, then Apps, then VaaniFlow") }
-        toast("Tap ⋮ at the top right, then Allow restricted settings")
-    }
-
-    private fun requestDialerRole() {
-        home = home.copy(showDialerHelp = false)
-        val roleManager = getSystemService(RoleManager::class.java)
-        if (!roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) return toast("This phone doesn't let apps become the default phone app")
-        @Suppress("DEPRECATION")
-        startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER), REQUEST_DIALER_ROLE)
     }
 
     // ---- setup (ported from the original VaaniFlow setup screen) ---------------------------
@@ -407,8 +350,9 @@ class DialerActivity : ComponentActivity() {
             .setTitle("Connect to a Wi-Fi network")
             .setMessage(
                 (if (wifiOn) "Wi-Fi is on, but the phone isn't connected to a network yet. " else "") +
-                    "VaaniFlow starts its AI call-audio helper through Android's Wireless debugging, which only runs on Wi-Fi. " +
-                    "Join any network for a moment (a hotspot works too). After that, AI calls work on mobile data until the phone restarts.",
+                    "VaaniFlow starts its AI call-audio helper through Android's Wireless debugging, which normally runs only on Wi-Fi. " +
+                    "Join any network for a moment (a hotspot works too). After that, AI calls work on mobile data. " +
+                    "After a restart the app also tries to start it without Wi-Fi by itself.",
             )
             .setPositiveButton("Open Wi-Fi") { _, _ -> openWifiSettings() }
             .setNegativeButton("Not now", null)
@@ -423,6 +367,7 @@ class DialerActivity : ComponentActivity() {
 
     private fun restartAudio() {
         wifiPromptShown = false
+        if (!DeviceHealth.isOnWifi(this)) toast("Starting AI call audio without Wi-Fi. This can take up to 2 minutes.")
         CallAudioBridge.restart(this) { result ->
             runOnUiThread {
                 if (result == ShellLauncher.Result.NeedsWifi) {
@@ -544,14 +489,6 @@ class DialerActivity : ComponentActivity() {
         if (wsUrl.isBlank() || deviceId.isBlank() || deviceToken.isBlank()) return
         configStore.save(GatewayConfig(wsUrl = wsUrl, deviceId = deviceId, deviceToken = deviceToken))
         GatewayRuntime.reconfigure()
-    }
-
-    private fun applyDialIntent(intent: Intent) {
-        if (intent.action == Intent.ACTION_DIAL || intent.action == Intent.ACTION_VIEW) {
-            val data = intent.data
-            if (data?.scheme == "tel") dialNumber = data.schemeSpecificPart.orEmpty()
-            else if (intent.action == Intent.ACTION_DIAL && data == null) dialNumber = ""
-        }
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()

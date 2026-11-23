@@ -137,7 +137,8 @@ object GatewayRuntime {
     fun emitCallState(callId: String, call: Call) {
         val state = CallRegistry.stateWireName(call)
         if (state == "unknown") return
-        val event = if (state == "disconnected" && CallRegistry.wasRejected(callId)) {
+        val declined = CallRegistry.wasRejected(callId) || call.details.disconnectCause?.code == DisconnectCause.REJECTED
+        val event = if (state == "disconnected" && declined) {
             "call.rejected"
         } else {
             "call.$state"
@@ -297,6 +298,9 @@ object GatewayRuntime {
                 ((details.callCapabilities and Call.Details.CAPABILITY_HOLD) != 0).toString(),
             )
             CallRegistry.callIdFor(call)?.let { id -> CallRegistry.decision(id)?.let { put("ai", it) } }
+            if (direction == "incoming") {
+                synchronized(lock) { appContext }?.let { put("callback", com.vaaniflow.app.ai.AiSettings.load(it).callbackMissed.toString()) }
+            }
         }
     }
 

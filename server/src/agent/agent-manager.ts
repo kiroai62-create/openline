@@ -54,6 +54,8 @@ export interface AgentManagerOptions {
   entitled?(clientId: string | undefined): { ok: boolean; message?: string };
   /** Built-in WhatsApp: booking links go out on the business's own linked number when it is connected. */
   whatsapp?: BuiltInWhatsApp;
+  /** Wait after a missed call before the AI calls back (default 15 s). */
+  callbackDelayMs?: number;
 }
 
 /** The part of the WhatsApp manager the call assistant needs. */
@@ -104,6 +106,17 @@ export interface CallProfile {
 
 const LIVE_STATES = new Set<CallRecord["state"]>(["queued", "dialing", "ringing", "active", "held"]);
 
+/** Missed-call callbacks: wait this long first, so a caller who is redialling gets through. */
+const CALLBACK_DELAY_MS = 15_000;
+/** At most one AI callback per number and phone in this window. */
+const CALLBACK_COOLDOWN_MS = 60 * 60_000;
+
+/** Phone number digits, or undefined when the number is hidden or too short to dial back. */
+function dialableDigits(number: string): string | undefined {
+  const digits = number.replace(/\D/g, "");
+  return digits.length >= 6 ? digits : undefined;
+}
+
 /** Runs the Gemini personal assistant on calls: auto-answer, transcripts and taken messages. */
 export class AgentManager {
   readonly settings: AgentSettings;
@@ -115,6 +128,13 @@ export class AgentManager {
   private readonly requested = new Set<string>();
   /** Incoming calls the assistant will answer when their ring delay is over. */
   private readonly pendingAnswer = new Map<string, NodeJS.Timeout>();
+  /** Incoming calls the AI may call back if they end unanswered (decided when they ring). */
+  private readonly callbackEligible = new Set<string>();
+  /** Outgoing calls the AI placed to call a missed caller back. */
+  private readonly callbacks = new Set<string>();
+  /** Scheduled callbacks and the last one placed, keyed by phone and caller digits. */
+  private readonly pendingCallbacks = new Map<string, NodeJS.Timeout>();
+  private readonly lastCallback = new Map<string, number>();
 
   constructor(private readonly options: AgentManagerOptions) {
     this.settings = {
@@ -174,6 +194,7 @@ export class AgentManager {
       status: agent?.status ?? (this.requested.has(callId) ? "waiting" : "off"),
       error: agent?.error,
       engine: this.engines.get(callId),
+      callback: this.callbacks.has(callId),
       transcript: this.transcript(callId),
       message: agent?.message ?? this.getMessage(callId),
     };
@@ -201,6 +222,7 @@ export class AgentManager {
     this.attempts.delete(callId);
     this.heldOnce.delete(callId);
     this.givingUp.delete(callId);
+    this.callbacks.delete(callId);
   }
 
   /**
@@ -232,8 +254,87 @@ export class AgentManager {
       timer.unref?.();
       this.pendingAnswer.set(call.id, timer);
     }
+    if (event === "call.ringing" && call.direction === "incoming") {
+      // The same caller is trying again: let this call ring instead of calling them back.
+      const key = this.callbackKey(call);
+      if (key) this.cancelCallback(key);
+      // Decided when it rings: later events of a missed call may say "never" (the phone's fallback).
+      if (!streamed && policy.mode !== "never" && payload?.callback !== "false" && this.profileFor(call).autoAnswer) {
+        this.callbackEligible.add(call.id);
+      }
+    }
     if (call.state === "active" && this.requested.has(call.id)) this.startAgent(call);
     if (!LIVE_STATES.has(call.state)) this.release(call.id);
+    // Only the phone's final event says how the call ended (6 = declined on the phone).
+    if (event === "call.rejected") this.callbackEligible.delete(call.id);
+    if (event === "call.disconnected" && this.callbackEligible.delete(call.id)) {
+      const declined = payload?.disconnectCause === "6";
+      if (call.direction === "incoming" && call.state === "ended" && !call.answeredAt && !declined) this.scheduleCallback(call);
+    }
+  }
+
+  /**
+   * A caller the AI was allowed to answer hung up (or nobody picked up) before anyone did: the AI
+   * calls them back from the business's own SIM a few seconds later. Declined calls, saved
+   * contacts and hidden numbers are never called back, and each number at most once an hour.
+   */
+  private scheduleCallback(missed: CallRecord): void {
+    const key = this.callbackKey(missed);
+    if (!key) return;
+    const last = this.lastCallback.get(key);
+    if (last !== undefined && Date.now() - last < CALLBACK_COOLDOWN_MS) return;
+    this.cancelCallback(key);
+    const timer = setTimeout(() => {
+      this.pendingCallbacks.delete(key);
+      this.placeCallback(missed, key);
+    }, this.options.callbackDelayMs ?? CALLBACK_DELAY_MS);
+    timer.unref?.();
+    this.pendingCallbacks.set(key, timer);
+    console.log(`call ${missed.id} missed: AI calls back …${key.slice(-4)} soon`);
+  }
+
+  private placeCallback(missed: CallRecord, key: string): void {
+    const deviceId = missed.deviceId;
+    const reason = !this.options.deviceChannel.isConnected(deviceId)
+      ? "phone offline"
+      : !this.configured || !this.pickEngine(this.profileFor(missed).providers)
+        ? "no AI provider available"
+        : !this.checkEntitled(missed)
+          ? "plan not active"
+          : this.options.state
+                .listCalls({ deviceId, limit: 20 })
+                // A record left "live" by a phone that lost its connection mid-call doesn't count forever.
+                .some((c) => LIVE_STATES.has(c.state) && Date.now() - Date.parse(c.updatedAt) < 2 * 60 * 60_000)
+            ? "phone is on another call"
+            : undefined;
+    if (reason) {
+      console.warn(`AI callback for missed call ${missed.id} skipped: ${reason}`);
+      return;
+    }
+    const call = this.options.state.createOutgoingCall({ deviceId, to: missed.remoteNumber, metadata: { aiCallback: true, missedCallId: missed.id } });
+    this.lastCallback.set(key, Date.now());
+    this.requested.add(call.id);
+    this.callbacks.add(call.id);
+    try {
+      this.options.deviceChannel.send(deviceId, { action: "dial", callId: call.id, payload: { to: call.remoteNumber } });
+      console.log(`call ${call.id}: AI calling back …${key.slice(-4)} (missed call ${missed.id})`);
+    } catch (error) {
+      this.release(call.id);
+      this.options.state.setCallState(call.id, "failed");
+      console.error(`AI callback for missed call ${missed.id} failed:`, error instanceof Error ? error.message : error);
+    }
+  }
+
+  private callbackKey(call: Pick<CallRecord, "deviceId" | "remoteNumber">): string | undefined {
+    const digits = dialableDigits(call.remoteNumber);
+    return digits ? `${call.deviceId}:${digits}` : undefined;
+  }
+
+  private cancelCallback(key: string): void {
+    const timer = this.pendingCallbacks.get(key);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.pendingCallbacks.delete(key);
   }
 
   /**
@@ -273,6 +374,7 @@ export class AgentManager {
       mode: profile.mode,
       businessName: profile.businessName,
       history,
+      callback: this.callbacks.has(call.id),
       sendBookingLink: receptionist && (whatsapp || this.builtInScope(profile)) ? (args: { phoneNumber?: string; patientName?: string }) => this.sendBookingLink(call, args) : undefined,
       onMessage: (message: AgentMessage) => this.saveMessage(message),
       onHangup: () => this.command(call, "hangup"),

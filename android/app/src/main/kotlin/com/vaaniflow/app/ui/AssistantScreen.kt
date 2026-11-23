@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -56,9 +55,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.vaaniflow.app.ai.AiSettings
 
-/** Status of the four setup steps and the connection, refreshed by the activity. */
+/** Status of the three setup steps and the connection, refreshed by the activity. */
 data class SetupState(
-    val isDefault: Boolean = false,
     val paired: Boolean = false,
     val connected: Boolean = false,
     val host: String = "",
@@ -77,7 +75,6 @@ data class SetupState(
 )
 
 class SetupActions(
-    val setDefault: () -> Unit,
     val scanQr: () -> Unit,
     val audio: () -> Unit,
     val battery: () -> Unit,
@@ -91,11 +88,11 @@ fun AssistantScreen(state: HomeState, actions: HomeActions) {
     val s = state.setup
     val ai = state.ai
     fun save(next: AiSettings.Settings) = actions.saveAi(next)
-    val stepsDone = listOf(s.isDefault, s.paired && s.connected, s.audioDone, s.batteryDone).count { it }
+    val stepsDone = listOf(s.paired && s.connected, s.audioDone, s.batteryDone).count { it }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         MainSwitch(state, ::save)
 
-        if (stepsDone < 4) SetupSection(state, actions, stepsDone)
+        if (stepsDone < SETUP_STEPS) SetupSection(state, actions, stepsDone)
 
         SectionLabel("When the AI answers")
         val modes = AiSettings.Mode.entries
@@ -111,7 +108,7 @@ fun AssistantScreen(state: HomeState, actions: HomeActions) {
                             when (m) {
                                 AiSettings.Mode.RING_FIRST -> "You get a chance to answer. Missed calls go to the AI."
                                 AiSettings.Mode.INSTANT -> "Best for a dedicated business phone."
-                                AiSettings.Mode.OFF -> "Works as a normal phone app."
+                                AiSettings.Mode.OFF -> "Every call rings in your phone app as usual."
                             },
                             style = MaterialTheme.typography.bodyMedium, color = Vaani.tokens.muted,
                         )
@@ -127,6 +124,15 @@ fun AssistantScreen(state: HomeState, actions: HomeActions) {
                     Slider(value = seconds, onValueChange = { seconds = it }, valueRange = 5f..40f, steps = 6, onValueChangeFinished = { save(ai.copy(ringSeconds = seconds.toInt())) })
                 }
             }
+        }
+
+        SectionLabel("Missed calls")
+        SegmentedGroup(1) {
+            SwitchRow(
+                "AI calls back missed calls",
+                "If a caller hangs up before anyone answers, the AI calls them back from this phone about 15 seconds later. Not for saved contacts or declined calls.",
+                ai.callbackMissed,
+            ) { save(ai.copy(callbackMissed = it)) }
         }
 
         SectionLabel("Personal calls")
@@ -173,7 +179,7 @@ fun AssistantScreen(state: HomeState, actions: HomeActions) {
             }
         }
 
-        if (stepsDone == 4) SetupSection(state, actions, stepsDone)
+        if (stepsDone == SETUP_STEPS) SetupSection(state, actions, stepsDone)
 
         var advanced by remember { mutableStateOf(false) }
         Spacer(Modifier.height(16.dp))
@@ -248,31 +254,25 @@ private fun MainSwitch(state: HomeState, save: (AiSettings.Settings) -> Unit) {
     }
 }
 
+/** Connect (QR), AI call audio (Wireless debugging, once), stay online. Your phone app stays as it is. */
+private const val SETUP_STEPS = 3
+
 @Composable
 private fun SetupSection(state: HomeState, actions: HomeActions, done: Int) {
     val s = state.setup
-    SectionLabel("Setup", trailing = "$done of 4")
+    SectionLabel("Setup", trailing = "$done of $SETUP_STEPS")
     LinearProgressIndicator(
-        progress = { done / 4f }, strokeCap = StrokeCap.Round,
+        progress = { done / SETUP_STEPS.toFloat() }, strokeCap = StrokeCap.Round,
         modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = 12.dp).height(6.dp),
     )
-    SegmentedGroup(4) { i ->
+    SegmentedGroup(SETUP_STEPS) { i ->
         when (i) {
-            0 -> Step(
-                Icons.Rounded.PhoneAndroid, "Default phone app",
-                when {
-                    s.isDefault -> "This app handles your calls"
-                    state.dialerBlocked -> "Android blocked it. Allow restricted settings first."
-                    else -> "Needed to make and answer calls"
-                },
-                s.isDefault, if (s.isDefault) null else if (state.dialerBlocked) "Fix" else "Set",
-            ) { if (state.dialerBlocked) actions.dialerHelp(true) else actions.setup.setDefault() }
-            1 -> Step(Icons.Rounded.QrCodeScanner, "Connect to your workspace", when {
+            0 -> Step(Icons.Rounded.QrCodeScanner, "Connect to your workspace", when {
                 !s.paired -> "Scan the QR code on the dashboard's Phones page"
                 s.connected -> "Connected to ${s.host}"
                 else -> "${s.host} is not reachable right now"
             }, s.paired && s.connected, if (s.paired) "Rescan" else "Scan", actions.setup.scanQr)
-            2 -> Step(Icons.Rounded.GraphicEq, "AI call audio", s.audioText, s.audioDone, s.audioAction, actions.setup.audio)
+            1 -> Step(Icons.Rounded.GraphicEq, "AI call audio", s.audioText, s.audioDone, s.audioAction, actions.setup.audio)
             else -> Step(Icons.Rounded.BatteryChargingFull, "Stay online in the background", s.batteryText, s.batteryDone, s.batteryAction, actions.setup.battery)
         }
     }

@@ -5,13 +5,31 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
 
-    <!-- A full phone app: contacts, call history, SIM choice, ringing and the call screen. -->
+    <!-- Contacts, call history and SIM choice. The phone's own dialer stays the phone app. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!--
+      Android 12+: lets Telecom bind our non-UI InCallService next to the phone's own dialer, so
+      the AI can answer, place and stream calls without VaaniFlow being the default phone app.
+      An app-op permission: the app grants it to itself over adb after the one-time pairing.
+    -->
+    <uses-permission
+        android:name="android.permission.MANAGE_ONGOING_CALLS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- The floating "Give to AI" button over the dialer's call screen (also granted over adb). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Restart without Wi-Fi: a local-only hotspot gives wireless debugging a network to run on. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
 
     <!-- Built-in wireless-ADB bootstrap for the shell-UID call-audio server. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -50,16 +68,6 @@
         android:usesCleartextTraffic="true">
 
         <activity
-            android:name=".InCallActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTask"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:taskAffinity="com.vaaniflow.app.incall"
-            android:theme="@style/Theme.VaaniFlow.InCall" />
-
-        <activity
             android:name=".DialerActivity"
             android:exported="true"
             android:launchMode="singleTask"
@@ -67,12 +75,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
-            <!-- ACTION_DIAL without a URI must resolve to the default dialer. -->
-            <intent-filter>
-                <action android:name="android.intent.action.DIAL" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
             <!-- QR pairing link from the dashboard: vaaniflow://pair?url=...&code=... (old: httpgateway://) -->
@@ -88,29 +90,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="httpgateway" android:host="pair" />
             </intent-filter>
-
-            <!-- tel: links from the browser, WhatsApp and other apps open the keypad. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="tel" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.CALL_BUTTON" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-
-            <!-- And the app must handle tel: ACTION_DIAL intents. -->
-            <intent-filter>
-                <action android:name="android.intent.action.DIAL" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="tel" />
-            </intent-filter>
         </activity>
 
-
+        <!--
+          Non-UI InCallService (no IN_CALL_SERVICE_UI): the phone's own dialer keeps showing and
+          ringing calls; Telecom also binds this one because the app holds MANAGE_ONGOING_CALLS.
+        -->
         <service
             android:name=".telecom.GatewayInCallService"
             android:exported="true"
@@ -118,9 +103,6 @@
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>
-            <meta-data
-                android:name="android.telecom.IN_CALL_SERVICE_UI"
-                android:value="true" />
         </service>
         <service
             android:name=".shell.PairingService"

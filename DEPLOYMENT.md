@@ -335,21 +335,22 @@ pe chalta hai.
 
 ### Phone setup (client ke yahan, phone Wi-Fi pe)
 
-1. **Install:** APK phone mein bhejein aur kholein. "Unknown apps" ki ijazat dein.
-2. **Default phone app:** app mein step 1 → **Set**. Vivo, Oppo ya Xiaomi pe "Restricted setting"
-   aaye to **Settings → Apps → (app) → ⋮ → Allow restricted settings** karein, phir dobara try
-   karein.
-3. **Server se jodna:** client ke console mein **Connection** page pe QR khulega. App mein step 2 →
+Phone Android 12 ya naya ho. Default phone app nahi badalna: phone ka apna dialer hi rehta hai.
+
+1. **Install:** APK phone mein bhejein aur kholein. "Unknown apps" ki ijazat dein, aur app jo
+   permissions maange wo **Allow** karein.
+2. **Server se jodna:** client ke console mein **Connection** page pe QR khulega. App mein step 1 →
    **Scan QR**. Console mein phone **Online** dikhega.
-4. **Call audio:**
+3. **Call audio (Wi-Fi pe):**
    1. Developer options chalu karein (**Settings → About phone → Build number** pe 7 baar tap).
-   2. App mein step 3 → **Set up**. **Wireless debugging** on karein → **Pair device with pairing
+   2. App mein step 2 → **Set up**. **Wireless debugging** on karein → **Pair device with pairing
       code**.
    3. Notification mein **Enter code** dabakar 6-digit code bhejein. "Call audio ready" aana
       chahiye.
-5. **Background:** app mein step 4 → **Allow**. Vivo pe **Settings → Battery → Background power
+4. **Background:** app mein step 3 → **Allow**. Vivo pe **Settings → Battery → Background power
    consumption → (app) → Allow** bhi karein.
-6. Phone ko charger pe lagakar ek jagah rakh dein.
+5. Phone ko charger pe lagakar ek jagah rakh dein. Restart ke baad bina Wi-Fi ke AI chalu hota hai
+   ya nahi, ek baar test kar lein ([CLIENT_DELIVERY.md](CLIENT_DELIVERY.md), D3 step 7).
 
 ---
 

@@ -45,11 +45,9 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Dialpad
-import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -66,7 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -110,14 +107,8 @@ data class HomeState(
     val recents: List<PhoneData.CallEntry> = emptyList(),
     val accounts: List<Pair<String, String>> = emptyList(),
     val missingPermissions: Boolean = false,
-    val isDefaultDialer: Boolean = true,
     val setup: SetupState = SetupState(),
     val ai: AiSettings.Settings = AiSettings.Settings(),
-    /** Android refused the default-phone-app request because the APK was sideloaded (restricted settings). */
-    val dialerBlocked: Boolean = false,
-    val showDialerHelp: Boolean = false,
-    /** Android 14+ turned off full-screen incoming calls for this app. */
-    val fullScreenBlocked: Boolean = false,
 )
 
 class HomeActions(
@@ -126,12 +117,8 @@ class HomeActions(
     val addContact: (String) -> Unit,
     val openContact: (PhoneData.Contact) -> Unit,
     val requestPermissions: () -> Unit,
-    val setDefaultDialer: () -> Unit,
     val setup: SetupActions,
     val saveAi: (AiSettings.Settings) -> Unit,
-    val openAppInfo: () -> Unit = {},
-    val dialerHelp: (Boolean) -> Unit = {},
-    val allowFullScreen: () -> Unit = {},
     val star: (PhoneData.Contact, Boolean) -> Unit = { _, _ -> },
     val isBlocked: (String) -> Boolean = { false },
     val setBlocked: (String, Boolean) -> Unit = { _, _ -> },
@@ -179,7 +166,7 @@ fun HomeScreen(state: HomeState, actions: HomeActions, initialTab: HomeTab, dial
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (!searching && (state.missingPermissions || !state.isDefaultDialer || (state.isDefaultDialer && state.fullScreenBlocked))) Banners(state, actions)
+            if (!searching && state.missingPermissions) Banners(state, actions)
             when {
                 searching -> SearchResults(query, state, actions)
                 tab == HomeTab.FAVOURITES -> Favourites(state, actions)
@@ -198,7 +185,6 @@ fun HomeScreen(state: HomeState, actions: HomeActions, initialTab: HomeTab, dial
             onDismiss = { dialpadOpen = false; onDialConsumed() },
         )
     }
-    if (state.showDialerHelp) DialerHelpSheet(actions)
     }
 
     // In-app contact page and settings, shown over everything.
@@ -282,20 +268,6 @@ private fun AssistantTopBar(setup: SetupState) {
 @Composable
 private fun Banners(state: HomeState, actions: HomeActions) {
     Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!state.isDefaultDialer) {
-            if (state.dialerBlocked) {
-                Banner(
-                    Icons.Rounded.GppMaybe, "Allow VaaniFlow to be your phone app",
-                    "Android blocked it because the app was installed from a file. Allow it once in App info.",
-                    "Show me how", { actions.dialerHelp(true) }, "Try again", actions.setDefaultDialer,
-                )
-            } else {
-                Banner(Icons.Rounded.PhoneAndroid, "Set as default phone app", "To make and answer calls with this app.", "Set as default", actions.setDefaultDialer)
-            }
-        }
-        if (state.isDefaultDialer && state.fullScreenBlocked) {
-            Banner(Icons.Rounded.PhoneAndroid, "Show incoming calls on the full screen", "Android turned this off for this app, so calls only appear as a notification.", "Allow", actions.allowFullScreen)
-        }
         if (state.missingPermissions) {
             Banner(Icons.Rounded.Contacts, "Allow access to contacts and call history", "To show who's calling and your recent calls.", "Allow", actions.requestPermissions)
         }
@@ -319,51 +291,6 @@ fun Banner(icon: ImageVector, title: String, text: String, action: String, onCli
                 if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
                 TextButton(onClick = onClick) { Text(action) }
             }
-        }
-    }
-}
-
-/** Step-by-step help for Android's "restricted settings" block on sideloaded apps. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DialerHelpSheet(actions: HomeActions) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = { actions.dialerHelp(false) }, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 20.dp)) {
-            Text("Allow VaaniFlow to be your phone app", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Android shows \"App was denied access\" for apps installed from a file until you allow restricted settings once.",
-                style = MaterialTheme.typography.bodyMedium, color = Vaani.tokens.muted,
-            )
-            Spacer(Modifier.height(20.dp))
-            HelpStep(1, "Open App info", "Tap the button below.")
-            HelpStep(2, "Tap ⋮ at the top right", "Choose Allow restricted settings and confirm with your PIN or fingerprint.")
-            HelpStep(3, "Come back and tap Set as default", "Pick VaaniFlow in the list.")
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "No ⋮ menu? Tap Set as default once more, then open App info again. Installing from Google Play skips this step.",
-                style = MaterialTheme.typography.bodySmall, color = Vaani.tokens.muted,
-            )
-            Spacer(Modifier.height(24.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { actions.dialerHelp(false); actions.setDefaultDialer() }, modifier = Modifier.weight(1f)) { Text("Set as default") }
-                Button(onClick = actions.openAppInfo, modifier = Modifier.weight(1f)) { Text("Open App info") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HelpStep(n: Int, title: String, text: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-            Text("$n", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = Vaani.tokens.muted)
         }
     }
 }

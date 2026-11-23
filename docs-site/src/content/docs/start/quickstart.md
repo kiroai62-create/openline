@@ -4,7 +4,7 @@ description: Run the VaaniFlow server, pair an Android phone and place your firs
 ---
 
 You need a Windows, macOS or Linux machine with **Node.js 22.13 or newer**, and an Android phone
-(Android 11+) with a SIM that can make calls.
+(Android 12+) with a SIM that can make calls.
 
 ## 1. Run the server
 
@@ -44,11 +44,12 @@ Copy the address it prints (like `https://your-pc.your-tailnet.ts.net`) into the
 1. Install the VaaniFlow APK on the phone.
 2. In the console, open **Connection**. A QR code appears.
 3. In the app, work through the setup steps:
-   1. **Default phone app.** Tap **Set**.
-   2. **Connect to your gateway.** Tap **Scan QR** and scan the code.
-   3. **Call audio.** Tap **Set up**, turn on Wireless debugging, tap **Pair device with pairing
+   1. **Connect to your gateway.** Tap **Scan QR** and scan the code.
+   2. **Call audio.** Tap **Set up**, turn on Wireless debugging, tap **Pair device with pairing
       code**, and type the code into the app's notification. This needs Wi-Fi.
-   4. **Stay online in the background.** Tap **Allow**.
+   3. **Stay online in the background.** Tap **Allow**.
+
+   The phone's own dialer stays the default phone app.
 
 The phone appears on the Connection page as online. [More on phone setup](../../guides/phone/).
 

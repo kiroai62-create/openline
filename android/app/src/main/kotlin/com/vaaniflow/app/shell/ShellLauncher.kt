@@ -15,9 +15,10 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
  * Starts the shell-UID audio server through this phone's own adbd, the way Shizuku does, so a
  * single APK needs no Shizuku app, root or PC. Blocking; call off the main thread.
  *
- * Wireless debugging only runs on Wi-Fi. So the first start (on Wi-Fi) also switches adbd to its
- * classic TCP mode on [TCP_PORT]; until the next reboot the app then reaches adbd on 127.0.0.1
- * without Wi-Fi, e.g. after an app update on mobile data. adbd still accepts only authorized keys.
+ * Wireless debugging normally only runs on Wi-Fi. So each start also switches adbd to its classic
+ * TCP mode on [TCP_PORT]; until the next reboot the app then reaches adbd on 127.0.0.1 without
+ * Wi-Fi, e.g. after an app update on mobile data. adbd still accepts only authorized keys. After a
+ * reboot without Wi-Fi, [OfflineWirelessDebugging] tries to bring Wireless debugging up anyway.
  */
 object ShellLauncher {
     private const val TAG = "ShellLauncher"
@@ -43,13 +44,30 @@ object ShellLauncher {
         prefs(context).edit().putBoolean(KEY_PAIRED, true).apply()
     }
 
-    /** Ensures the shell server is running (re-enabling Wireless debugging if allowed). */
-    /** Serialized: concurrent launches would kill each other's server (`pkill`) and race for the port. */
-    @Synchronized
-    fun ensureRunning(context: Context): Result =
-        launch(context).also { if (it != Result.Running) Log.w(TAG, "shell server not running: $it") }
+    /**
+     * The result of the last start attempt: false while the helper is known to be down, so incoming
+     * calls ring for the owner instead of being answered by an AI that can't hear the caller.
+     */
+    @Volatile
+    var lastKnownRunning: Boolean? = null
+        internal set
 
-    private fun launch(context: Context): Result {
+    /**
+     * Ensures the shell server is running (re-enabling Wireless debugging if allowed).
+     * [tryOffline]: without Wi-Fi, spend up to two minutes starting Wireless debugging anyway
+     * (after a reboot, or when the owner opens the app). Calls in progress don't wait for that.
+     * Serialized: concurrent launches would kill each other's server (`pkill`) and race for the port.
+     */
+    @Synchronized
+    fun ensureRunning(context: Context, tryOffline: Boolean = false): Result =
+        launch(context, tryOffline).also { result ->
+            if (result != Result.Running) Log.w(TAG, "shell server not running: $result")
+            lastKnownRunning = result == Result.Running
+            // "Needs Wi-Fi" from a quick check is expected while a fuller attempt may follow.
+            if (result != Result.NeedsWifi || tryOffline) AudioAlert.update(context, result)
+        }
+
+    private fun launch(context: Context, tryOffline: Boolean): Result {
         val client = ShellClient(context)
         if (client.isRunning()) return Result.Running
         if (!isPaired(context)) return Result.PairingRequired
@@ -58,14 +76,17 @@ object ShellLauncher {
         return try {
             prepare()
             if (!adb.isConnected && !connectLoopback(adb)) {
-                if (!isOnWifi(context)) return Result.NeedsWifi
-                enableWirelessDebugging(context)
-                if (!adb.autoConnect(context, CONNECT_TIMEOUT_MS)) {
-                    return Result.Failed("Wireless debugging not reachable (is it on and is Wi-Fi connected?)")
+                if (isOnWifi(context)) {
+                    enableWirelessDebugging(context)
+                    if (!adb.autoConnect(context, CONNECT_TIMEOUT_MS)) {
+                        return Result.Failed("Wireless debugging not reachable (is it on and is Wi-Fi connected?)")
+                    }
+                } else if (!tryOffline || !OfflineWirelessDebugging.connect(context, adb)) {
+                    return Result.NeedsWifi
                 }
                 switchToTcpMode(context, adb)
             }
-            grantSelfPermissions(adb)
+            grantSelfPermissions(context, adb)
             client.exit() // a stale server from an older install still holds the port
             shell(adb, launchCommand(context, client))
             repeat(30) {
@@ -130,12 +151,13 @@ object ShellLauncher {
     }
 
     /**
-     * Once paired, the app has adb (shell) powers, so it grants its own runtime permissions, makes
-     * itself the default phone app, allows full-screen calls and whitelists itself from battery
-     * optimisation. This is why the user only pairs once and never taps through permission popups.
-     * Each command is best-effort: a phone that refuses one still works, the app just asks for that one.
+     * Once paired, the app has adb (shell) powers, so it grants its own runtime permissions, lets
+     * Telecom show it the phone's calls (MANAGE_ONGOING_CALLS) while the phone's own dialer stays
+     * the default phone app, allows the floating "Give to AI" button and whitelists itself from
+     * battery optimisation. This is why the user only pairs once and never taps through permission
+     * popups. Each command is best-effort: a phone that refuses one still works.
      */
-    private fun grantSelfPermissions(adb: GatewayAdbManager) {
+    private fun grantSelfPermissions(context: Context, adb: GatewayAdbManager) {
         val pkg = BuildConfig.APPLICATION_ID
         // WRITE_SECURE_SETTINGS lets the app turn Wireless debugging back on after a reboot.
         val runtime = listOf(
@@ -147,17 +169,29 @@ object ShellLauncher {
             Manifest.permission.POST_NOTIFICATIONS,
             "android.permission.WRITE_CALL_LOG",
             "android.permission.READ_PHONE_NUMBERS",
+            // The local-only hotspot used to restart without Wi-Fi.
+            if (Build.VERSION.SDK_INT >= 33) "android.permission.NEARBY_WIFI_DEVICES" else Manifest.permission.ACCESS_FINE_LOCATION,
         )
         for (p in runtime) runCatching { shell(adb, "pm grant $pkg $p") }
-        // Become the default phone app without the "restricted settings" prompt.
-        runCatching { shell(adb, "cmd role add-role-holder android.app.role.DIALER $pkg") }
-        // Show incoming calls over the lock screen / full screen (Android 14+ gates this).
-        runCatching { shell(adb, "appops set $pkg USE_FULL_SCREEN_INTENT allow") }
+        // Telecom binds our non-UI InCallService next to the phone's own dialer (Android 12+).
+        runCatching { shell(adb, "appops set $pkg MANAGE_ONGOING_CALLS allow") }
+        // Older VaaniFlow versions made themselves the default phone app: give it back.
+        giveBackDefaultDialer(context, adb, pkg)
+        // The floating "Give to AI" button over the dialer's call screen.
         runCatching { shell(adb, "appops set $pkg SYSTEM_ALERT_WINDOW allow") }
         // Keep running in the background so the phone stays online for AI calls.
         runCatching { shell(adb, "dumpsys deviceidle whitelist +$pkg") }
         runCatching { shell(adb, "cmd appops set $pkg RUN_IN_BACKGROUND allow") }
         runCatching { shell(adb, "cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow") }
+    }
+
+    private fun giveBackDefaultDialer(context: Context, adb: GatewayAdbManager, pkg: String) {
+        val roles = context.getSystemService(android.app.role.RoleManager::class.java) ?: return
+        if (!runCatching { roles.isRoleHeld(android.app.role.RoleManager.ROLE_DIALER) }.getOrDefault(false)) return
+        val system = context.getSystemService(android.telecom.TelecomManager::class.java)?.systemDialerPackage
+        if (system.isNullOrBlank() || system == pkg) return
+        runCatching { shell(adb, "cmd role add-role-holder android.app.role.DIALER $system") }
+            .onSuccess { Log.i(TAG, "default phone app given back to $system") }
     }
 
     private fun enableWirelessDebugging(context: Context) {

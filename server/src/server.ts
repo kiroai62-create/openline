@@ -48,6 +48,8 @@ export interface GatewayServerOptions {
   /** Tests: a fake WhatsApp socket instead of Baileys, and no reply delay. */
   whatsappSocketFactory?: WaSocketFactory;
   whatsappDelayScale?: number;
+  /** Wait after a missed call before the AI calls back (default 15 s; tests use less). */
+  callbackDelayMs?: number;
 }
 
 export interface GatewayServer {
@@ -183,6 +185,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     fallback,
     entitled: entitledClient,
     whatsapp,
+    callbackDelayMs: options.callbackDelayMs,
   });
   agentsRef = agents;
   events.onAiRequest = (call, wanted) => {

@@ -28,17 +28,21 @@ object CallAudioBridge {
     }
 
     /** Blocking (local socket); call off the main thread. */
-    fun status(context: Context): Status = when {
-        ShellClient(context).isRunning() -> Status.READY
-        !ShellLauncher.isPaired(context) -> Status.SETUP_REQUIRED
-        else -> Status.STOPPED
+    fun status(context: Context): Status {
+        val running = ShellClient(context).isRunning()
+        if (ShellLauncher.isPaired(context)) ShellLauncher.lastKnownRunning = running
+        return when {
+            running -> Status.READY
+            !ShellLauncher.isPaired(context) -> Status.SETUP_REQUIRED
+            else -> Status.STOPPED
+        }
     }
 
     fun restart(context: Context, onResult: (ShellLauncher.Result) -> Unit) {
         worker.execute {
             ShellClient(context).exit()
             Thread.sleep(300)
-            onResult(ShellLauncher.ensureRunning(context.applicationContext))
+            onResult(ShellLauncher.ensureRunning(context.applicationContext, tryOffline = true))
         }
     }
 
