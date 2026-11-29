@@ -33,7 +33,10 @@ class GatewayConnectionService : Service() {
         return START_STICKY
     }
 
-    private val aiListener: () -> Unit = { refreshNotification(this) }
+    private val aiListener: () -> Unit = {
+        refreshNotification(this)
+        com.vaaniflow.app.health.HealthMonitor.checkSoon(this) // AI on/off shows or hides the problem alerts
+    }
 
     /** The audio helper couldn't start without Wi-Fi: start it as soon as the phone joins any Wi-Fi. */
     private val wifiCallback = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -47,9 +50,15 @@ class GatewayConnectionService : Service() {
         }
     }
 
+    /** Checks for problems every minute while the app runs (see HealthMonitor). */
+    private val healthTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "health-timer") }
+
     override fun onCreate() {
         super.onCreate()
         com.vaaniflow.app.ai.AiSettings.addListener(aiListener)
+        healthTimer.scheduleWithFixedDelay(
+            { com.vaaniflow.app.health.HealthMonitor.checkSoon(applicationContext) }, 20, 60, java.util.concurrent.TimeUnit.SECONDS,
+        )
         runCatching {
             getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
                 android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
@@ -59,6 +68,7 @@ class GatewayConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        healthTimer.shutdownNow()
         runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(wifiCallback) }
         com.vaaniflow.app.ai.AiSettings.removeListener(aiListener)
         super.onDestroy()

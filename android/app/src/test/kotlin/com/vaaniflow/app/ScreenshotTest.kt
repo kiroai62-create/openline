@@ -62,6 +62,8 @@ class ScreenshotTest {
     @Test fun favouritesDark() = shot("07-favourites-dark", HomeTab.FAVOURITES, dark = true)
     @Test fun permissionsDark() = shot("08-permissions-dark", HomeTab.FAVOURITES, dark = true, s = state.copy(missingPermissions = true))
     @Test fun assistantSetup() = shot("09-assistant-setup", HomeTab.ASSISTANT, s = state.copy(setup = SetupState(audioText = "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", audioAction = "Set up", batteryText = "Without this the phone goes offline after a few minutes.", batteryAction = "Allow")))
+    @Test fun problems() = shot("15-problems", HomeTab.ASSISTANT, s = state.copy(issues = listOf(com.vaaniflow.app.health.Issues.audioNeedsWifi, com.vaaniflow.app.health.Issues.battery)))
+    @Test fun problemsBanner() = shot("16-problems-banner", HomeTab.RECENTS, s = state.copy(issues = listOf(com.vaaniflow.app.health.Issues.audioNeedsWifi, com.vaaniflow.app.health.Issues.battery)))
     @Test fun assistantDark() = shot("10-assistant-dark", HomeTab.ASSISTANT, dark = true, s = state.copy(setup = setup.copy(batteryDone = true, batteryAction = null)))
     @Test fun contactsDark() = shot("11-contacts-dark", HomeTab.CONTACTS, dark = true)
     @Test fun dialpadDark() = shot("12-dialpad-dark", HomeTab.RECENTS, dial = "2742", dark = true)

@@ -168,7 +168,13 @@ ka apna dialer hi call dikhata aur bajata hai, VaaniFlow peeche se AI wali calls
      bhi). Dabao to call AI le leta hai.
    - Notification mein **Turn AI off/on** se ek tap mein AI band/chalu.
 6. Phone ko charger pe lagakar rakh do.
-7. **Restart test:** phone restart karo, Wi-Fi band rakho, 2-3 minute ruko. App "Call audio ready"
+7. **Problem alerts:** koi bhi dikkat ho (server se connection toota, call audio band, permission
+   hati, battery restriction, licence khatam) to app har dikkat ki **alag notification** dikhata hai,
+   fix karne ke steps ke saath. Ye tab tak nahi hatti jab tak dikkat theek na ho (swipe karo to
+   wapas aa jaati hai). Notification dabao to app seedha us jagah khulta hai jahan fix hota hai.
+   AI tab mein bhi **Needs attention** mein yahi list dikhti hai. AnyDesk se client ka phone
+   kholo to pehle ye list dekh lo.
+8. **Restart test:** phone restart karo, Wi-Fi band rakho, 2-3 minute ruko. App "Call audio ready"
    dikhaye to theek. **"VaaniFlow AI is paused"** aaye to ye phone bina Wi-Fi ke helper start nahi
    kar pata: restart ke baad ek baar koi bhi Wi-Fi (hotspot bhi) jodna padega. Client ko bata do.
 

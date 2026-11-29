@@ -124,6 +124,10 @@
         <receiver
             android:name=".transport.AiToggleReceiver"
             android:exported="false" />
+        <!-- A problem notification was swiped away: show it again while the problem is still there. -->
+        <receiver
+            android:name=".health.HealthNotifier$ProblemDismissedReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".shell.BootReceiver"

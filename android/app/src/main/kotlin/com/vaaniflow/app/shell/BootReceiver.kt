@@ -8,7 +8,7 @@ import android.util.Log
 /**
  * Restarts the shell server after a reboot or app update (pairing is remembered). Without Wi-Fi it
  * tries Wireless debugging anyway ([OfflineWirelessDebugging], up to two minutes), so the AI is
- * back on mobile data; if that fails, the owner is asked to join Wi-Fi once ([AudioAlert]).
+ * back on mobile data; if that fails, the owner is asked to join Wi-Fi once (problem notification).
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

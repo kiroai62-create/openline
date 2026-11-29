@@ -74,6 +74,7 @@ class PairingService : Service() {
                 "Pairing failed: ${e.message ?: e}. Check the code and try again."
             }
             notify(status(message, done = true))
+            com.vaaniflow.app.health.HealthMonitor.checkSoon(this)
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         }

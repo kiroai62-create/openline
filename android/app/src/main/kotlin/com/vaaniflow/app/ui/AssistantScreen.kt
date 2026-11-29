@@ -92,6 +92,8 @@ fun AssistantScreen(state: HomeState, actions: HomeActions) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         MainSwitch(state, ::save)
 
+        if (state.issues.isNotEmpty()) ProblemsSection(state.issues, actions)
+
         if (stepsDone < SETUP_STEPS) SetupSection(state, actions, stepsDone)
 
         SectionLabel("When the AI answers")
@@ -275,6 +277,34 @@ private fun SetupSection(state: HomeState, actions: HomeActions, done: Int) {
             1 -> Step(Icons.Rounded.GraphicEq, "AI call audio", s.audioText, s.audioDone, s.audioAction, actions.setup.audio)
             else -> Step(Icons.Rounded.BatteryChargingFull, "Stay online in the background", s.batteryText, s.batteryDone, s.batteryAction, actions.setup.battery)
         }
+    }
+}
+
+/** Every open problem with its fix steps and a button that goes straight to the fix. */
+@Composable
+private fun ProblemsSection(issues: List<com.vaaniflow.app.health.Issue>, actions: HomeActions) {
+    val cs = MaterialTheme.colorScheme
+    SectionLabel("Needs attention", trailing = "${issues.size}")
+    SegmentedGroup(issues.size) { i ->
+        val issue = issues[i]
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)) {
+            Text(issue.title, style = MaterialTheme.typography.titleMedium, color = cs.error)
+            Spacer(Modifier.height(2.dp))
+            Text(issue.summary, style = MaterialTheme.typography.bodyMedium, color = Vaani.tokens.muted)
+            Spacer(Modifier.height(8.dp))
+            issue.steps.forEachIndexed { n, step ->
+                Row(Modifier.padding(vertical = 2.dp)) {
+                    Text("${n + 1}.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
+                    Text(step, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                Button(onClick = { actions.fix(issue.kind) }) { Text(issue.fixLabel) }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+        androidx.compose.material3.TextButton(onClick = actions.checkHealth) { Text("Check again") }
     }
 }
 

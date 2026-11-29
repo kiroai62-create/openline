@@ -52,6 +52,11 @@ object ShellLauncher {
     var lastKnownRunning: Boolean? = null
         internal set
 
+    /** The last start attempt's result, so problem alerts can say why call audio is down. */
+    @Volatile
+    var lastResult: Result? = null
+        private set
+
     /**
      * Ensures the shell server is running (re-enabling Wireless debugging if allowed).
      * [tryOffline]: without Wi-Fi, spend up to two minutes starting Wireless debugging anyway
@@ -64,7 +69,8 @@ object ShellLauncher {
             if (result != Result.Running) Log.w(TAG, "shell server not running: $result")
             lastKnownRunning = result == Result.Running
             // "Needs Wi-Fi" from a quick check is expected while a fuller attempt may follow.
-            if (result != Result.NeedsWifi || tryOffline) AudioAlert.update(context, result)
+            if (result != Result.NeedsWifi || tryOffline || lastResult == null) lastResult = result
+            com.vaaniflow.app.health.HealthMonitor.checkSoon(context)
         }
 
     private fun launch(context: Context, tryOffline: Boolean): Result {

@@ -109,6 +109,8 @@ data class HomeState(
     val missingPermissions: Boolean = false,
     val setup: SetupState = SetupState(),
     val ai: AiSettings.Settings = AiSettings.Settings(),
+    /** Problems that stop the AI from taking calls (also shown as notifications until fixed). */
+    val issues: List<com.vaaniflow.app.health.Issue> = emptyList(),
 )
 
 class HomeActions(
@@ -123,6 +125,8 @@ class HomeActions(
     val isBlocked: (String) -> Boolean = { false },
     val setBlocked: (String, Boolean) -> Unit = { _, _ -> },
     val blockedNumbers: () -> List<String> = { emptyList() },
+    val fix: (com.vaaniflow.app.health.IssueKind) -> Unit = {},
+    val checkHealth: () -> Unit = {},
 )
 
 /** Opens the in-app contact page (set by HomeScreen, read by any contact row). */
@@ -166,7 +170,8 @@ fun HomeScreen(state: HomeState, actions: HomeActions, initialTab: HomeTab, dial
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (!searching && state.missingPermissions) Banners(state, actions)
+            val problems = tab != HomeTab.ASSISTANT && state.issues.isNotEmpty()
+            if (!searching && (problems || state.missingPermissions)) Banners(state, actions, problems) { tab = HomeTab.ASSISTANT }
             when {
                 searching -> SearchResults(query, state, actions)
                 tab == HomeTab.FAVOURITES -> Favourites(state, actions)
@@ -266,9 +271,17 @@ private fun AssistantTopBar(setup: SetupState) {
 // ---- Banners --------------------------------------------------------------------------------
 
 @Composable
-private fun Banners(state: HomeState, actions: HomeActions) {
+private fun Banners(state: HomeState, actions: HomeActions, problems: Boolean, openAi: () -> Unit) {
     Column(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (state.missingPermissions) {
+        if (problems) {
+            val first = state.issues.first()
+            val more = state.issues.size - 1
+            Banner(
+                Icons.Rounded.AutoAwesome, first.title,
+                first.summary + if (more > 0) " ($more more in the AI tab)" else "",
+                first.fixLabel, { actions.fix(first.kind) }, "Details", openAi,
+            )
+        } else if (state.missingPermissions) {
             Banner(Icons.Rounded.Contacts, "Allow access to contacts and call history", "To show who's calling and your recent calls.", "Allow", actions.requestPermissions)
         }
     }

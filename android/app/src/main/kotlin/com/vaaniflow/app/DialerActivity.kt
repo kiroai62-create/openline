@@ -36,6 +36,8 @@ import com.vaaniflow.app.config.GatewayConfig
 import com.vaaniflow.app.config.GatewayConfigStore
 import com.vaaniflow.app.config.GatewayPairing
 import com.vaaniflow.app.data.PhoneData
+import com.vaaniflow.app.health.HealthMonitor
+import com.vaaniflow.app.health.IssueKind
 import com.vaaniflow.app.license.LicenseManager
 import com.vaaniflow.app.shell.PairingService
 import com.vaaniflow.app.shell.ShellLauncher
@@ -62,6 +64,8 @@ import java.util.concurrent.Executors
 class DialerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
+        /** A problem notification was tapped: go straight to its fix (an [IssueKind] name). */
+        const val EXTRA_FIX = "fix"
         private const val REQUEST_PERMISSIONS = 1002
         private const val REQUEST_NOTIFICATIONS = 1003
         private const val EXTRA_DEBUG_WS_URL = "debug_gateway_ws_url"
@@ -106,9 +110,12 @@ class DialerActivity : ComponentActivity() {
     private val ticker = object : Runnable {
         override fun run() {
             refreshSetup()
+            HealthMonitor.checkSoon(this@DialerActivity)
             handler.postDelayed(this, 3_000)
         }
     }
+
+    private val healthListener: () -> Unit = { runOnUiThread { home = home.copy(issues = HealthMonitor.issues) } }
 
     private val dataObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) = loadPhoneData()
@@ -137,12 +144,16 @@ class DialerActivity : ComponentActivity() {
             else -> HomeTab.ASSISTANT
         }
         applyPairingIntent(intent)
+        home = home.copy(issues = HealthMonitor.issues)
         setContent {
             VaaniTheme {
                 HomeScreen(home, homeActions(), initialTab, dialNumber) { dialNumber = null }
             }
         }
-        if (PHONE_PERMISSIONS.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS)
+        // A fix opened from a notification asks for what it needs itself.
+        if (!applyFixIntent(intent) && PHONE_PERMISSIONS.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+            requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -150,6 +161,7 @@ class DialerActivity : ComponentActivity() {
         setIntent(intent)
         applyDebugGatewayConfig(intent)
         applyPairingIntent(intent)
+        applyFixIntent(intent)
     }
 
     override fun onResume() {
@@ -160,6 +172,7 @@ class DialerActivity : ComponentActivity() {
         refreshAudioStatus()
         if (LicenseManager.hasKey(this)) io.execute { LicenseManager.refresh(this); runOnUiThread(::refreshSetup) }
         handler.post(ticker)
+        HealthMonitor.addListener(healthListener)
         runCatching {
             contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, dataObserver)
             contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, dataObserver)
@@ -173,6 +186,7 @@ class DialerActivity : ComponentActivity() {
 
     override fun onPause() {
         handler.removeCallbacks(ticker)
+        HealthMonitor.removeListener(healthListener)
         runCatching { contentResolver.unregisterContentObserver(dataObserver) }
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(wifiCallback) }
         wifiDialog?.dismiss()
@@ -224,7 +238,52 @@ class DialerActivity : ComponentActivity() {
             }
         },
         blockedNumbers = { com.vaaniflow.app.data.Blocking.list(this) },
+        fix = ::fix,
+        checkHealth = { HealthMonitor.checkSoon(this); toast("Checking…") },
     )
+
+    // ---- problems -------------------------------------------------------------------------
+
+    private fun applyFixIntent(intent: Intent): Boolean {
+        val kind = intent.getStringExtra(EXTRA_FIX)?.let { runCatching { IssueKind.valueOf(it) }.getOrNull() } ?: return false
+        intent.removeExtra(EXTRA_FIX)
+        handler.post { fix(kind) }
+        return true
+    }
+
+    /** Takes the user straight to the place that fixes [kind], or fixes it right away. */
+    private fun fix(kind: IssueKind) {
+        when (kind) {
+            IssueKind.UNSUPPORTED -> toast("Use a phone with Android 12 or newer for the business SIM")
+            IssueKind.NOTIFICATIONS_OFF -> openNotificationSettings()
+            IssueKind.NOT_CONNECTED -> scanPairingQr()
+            IssueKind.LICENCE -> {
+                toast("Checking the licence…")
+                io.execute { LicenseManager.refresh(this); HealthMonitor.check(this); runOnUiThread(::refreshSetup) }
+            }
+            IssueKind.OFFLINE -> {
+                GatewayRuntime.reconfigure()
+                toast("Reconnecting…")
+                runCatching { startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)) }
+            }
+            IssueKind.PERMISSIONS -> requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS)
+            IssueKind.AUDIO_SETUP -> startAudioSetup()
+            IssueKind.AUDIO_NEEDS_WIFI -> openWifiSettings()
+            IssueKind.AUDIO_STOPPED -> restartAudio()
+            IssueKind.CALLS_ACCESS -> {
+                if (!DeviceHealth.isOnWifi(this)) toast("Repairing. If it doesn't work, connect to Wi-Fi and tap Repair again.") else toast("Repairing call access…")
+                restartAudio()
+            }
+            IssueKind.BATTERY -> requestBackgroundRunning()
+            IssueKind.OVERLAY -> runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                .onFailure { toast("Open Settings, then Apps, then VaaniFlow, then Display over other apps") }
+        }
+    }
+
+    private fun openNotificationSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
+            .onFailure { toast("Open Settings, then Apps, then VaaniFlow, then Notifications") }
+    }
 
     // ---- data -----------------------------------------------------------------------------
 
@@ -295,7 +354,10 @@ class DialerActivity : ComponentActivity() {
         loadPhoneData()
         if (requestCode == REQUEST_PERMISSIONS && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) pendingDial?.let(::requestOrDial)
         pendingDial = null
-        if (requestCode == REQUEST_NOTIFICATIONS && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startAudioSetup()
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startAudioSetup() else openNotificationSettings()
+        }
+        HealthMonitor.checkSoon(this)
     }
 
     // ---- setup (ported from the original VaaniFlow setup screen) ---------------------------
@@ -381,9 +443,20 @@ class DialerActivity : ComponentActivity() {
     }
 
     private fun startAudioSetup() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return toast("AI calls need Android 12 or newer on this phone")
         if (!DeviceHealth.isOnWifi(this)) return showWifiRequired()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        // The 6-digit code is typed into a notification: without notifications setup can't finish.
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) {
+            AlertDialog.Builder(this)
+                .setTitle("Turn on notifications first")
+                .setMessage("During setup you type a 6-digit code into a VaaniFlow notification. Switch on notifications for VaaniFlow, then tap Set up again.")
+                .setPositiveButton("Open settings") { _, _ -> openNotificationSettings() }
+                .setNegativeButton("Later", null)
+                .show()
             return
         }
         // If the app was paired before (so it holds WRITE_SECURE_SETTINGS), turn on the hidden
