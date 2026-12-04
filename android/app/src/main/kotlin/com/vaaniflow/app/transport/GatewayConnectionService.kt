@@ -41,7 +41,7 @@ class GatewayConnectionService : Service() {
     /** The audio helper couldn't start without Wi-Fi: start it as soon as the phone joins any Wi-Fi. */
     private val wifiCallback = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
-            if (com.vaaniflow.app.shell.ShellLauncher.lastKnownRunning != false) return
+            if (com.vaaniflow.app.shell.ShellLauncher.lastKnownRunning == true) return
             if (!com.vaaniflow.app.shell.ShellLauncher.isPaired(applicationContext)) return
             Thread({
                 Thread.sleep(3_000) // let Wi-Fi become the default network first

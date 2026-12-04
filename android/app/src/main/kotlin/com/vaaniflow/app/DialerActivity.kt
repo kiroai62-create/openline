@@ -42,7 +42,6 @@ import com.vaaniflow.app.license.LicenseManager
 import com.vaaniflow.app.shell.PairingService
 import com.vaaniflow.app.shell.ShellLauncher
 import com.vaaniflow.app.telecom.CallCommandController
-import com.vaaniflow.app.transport.DeviceHealth
 import com.vaaniflow.app.transport.GatewayConnectionService
 import com.vaaniflow.app.transport.GatewayRuntime
 import com.vaaniflow.app.ui.HomeActions
@@ -105,6 +104,8 @@ class DialerActivity : ComponentActivity() {
     private var needsWifi = false
     private var wifiDialog: AlertDialog? = null
     private var wifiPromptShown = false
+    /** Opening the app off Wi-Fi first tries to start call audio without Wi-Fi, once per visit. */
+    private var offlineTried = false
     private var pendingDial: String? = null
 
     private val ticker = object : Runnable {
@@ -271,7 +272,7 @@ class DialerActivity : ComponentActivity() {
             IssueKind.AUDIO_NEEDS_WIFI -> openWifiSettings()
             IssueKind.AUDIO_STOPPED -> restartAudio()
             IssueKind.CALLS_ACCESS -> {
-                if (!DeviceHealth.isOnWifi(this)) toast("Repairing. If it doesn't work, connect to Wi-Fi and tap Repair again.") else toast("Repairing call access…")
+                if (!com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) toast("Repairing. If it doesn't work, connect to Wi-Fi and tap Repair again.") else toast("Repairing call access…")
                 restartAudio()
             }
             IssueKind.BATTERY -> requestBackgroundRunning()
@@ -313,7 +314,7 @@ class DialerActivity : ComponentActivity() {
             else -> when (audioStatus) {
                 null -> Triple(false, "Checking…", null)
                 CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
-                CallAudioBridge.Status.STOPPED -> if (needsWifi && !DeviceHealth.isOnWifi(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, "Set up, but stopped.", "Start")
+                CallAudioBridge.Status.STOPPED -> if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, "Set up, but stopped.", "Start")
                 CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", "Set up")
             }
         }
@@ -399,7 +400,12 @@ class DialerActivity : ComponentActivity() {
                 audioStatus = status
                 needsWifi = result == ShellLauncher.Result.NeedsWifi
                 refreshSetup()
-                if (needsWifi && !wifiPromptShown && configStore.load().deviceToken.isNotBlank()) showWifiRequired()
+                if (needsWifi && configStore.load().deviceToken.isNotBlank()) {
+                    if (!offlineTried) {
+                        offlineTried = true
+                        restartAudio() // tries without Wi-Fi first; asks for Wi-Fi only if that fails
+                    } else if (!wifiPromptShown) showWifiRequired()
+                }
             }
         }
     }
@@ -429,7 +435,7 @@ class DialerActivity : ComponentActivity() {
 
     private fun restartAudio() {
         wifiPromptShown = false
-        if (!DeviceHealth.isOnWifi(this)) toast("Starting AI call audio without Wi-Fi. This can take up to 2 minutes.")
+        if (!com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) toast("Starting AI call audio without Wi-Fi. This can take up to 2 minutes.")
         CallAudioBridge.restart(this) { result ->
             runOnUiThread {
                 if (result == ShellLauncher.Result.NeedsWifi) {
@@ -444,7 +450,7 @@ class DialerActivity : ComponentActivity() {
 
     private fun startAudioSetup() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return toast("AI calls need Android 12 or newer on this phone")
-        if (!DeviceHealth.isOnWifi(this)) return showWifiRequired()
+        if (!com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) return showWifiRequired()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
             return

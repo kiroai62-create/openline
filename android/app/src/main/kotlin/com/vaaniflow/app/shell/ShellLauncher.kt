@@ -19,6 +19,13 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
  * TCP mode on [TCP_PORT]; until the next reboot the app then reaches adbd on 127.0.0.1 without
  * Wi-Fi, e.g. after an app update on mobile data. adbd still accepts only authorized keys. After a
  * reboot without Wi-Fi, [OfflineWirelessDebugging] tries to bring Wireless debugging up anyway.
+ *
+ * Why Wi-Fi going off used to stop call audio: Android switches Wireless debugging off when Wi-Fi
+ * disconnects, and when USB debugging is off too it stops adbd completely. That ends the TCP mode
+ * and every process adbd started, including the audio helper. So once connected the app also
+ * keeps USB debugging on ([keepAdbAlive]); adbd then keeps running on mobile data, and the helper
+ * and the TCP mode survive Wi-Fi switching off. It also turns off the 7-day authorization timeout,
+ * after which Android would otherwise forget the pairing.
  */
 object ShellLauncher {
     private const val TAG = "ShellLauncher"
@@ -26,6 +33,8 @@ object ShellLauncher {
     private const val PROCESS_NAME = "vaaniflow_shell"
     private const val TCP_PORT = 5555
     private const val LOOPBACK_TIMEOUT_MS = 4_000L
+    /** mDNS finding Wireless debugging is slow on some phones: a few tries before giving up. */
+    private const val CONNECT_ATTEMPTS = 3
 
     sealed interface Result {
         data object Running : Result
@@ -82,16 +91,16 @@ object ShellLauncher {
         return try {
             prepare()
             if (!adb.isConnected && !connectLoopback(adb)) {
-                if (isOnWifi(context)) {
-                    enableWirelessDebugging(context)
-                    if (!adb.autoConnect(context, CONNECT_TIMEOUT_MS)) {
-                        return Result.Failed("Wireless debugging not reachable (is it on and is Wi-Fi connected?)")
+                if (wifiConnected(context)) {
+                    if (!connectWireless(context, adb)) {
+                        return Result.Failed("Wireless debugging not reachable. Open Developer options and check Wireless debugging is on.")
                     }
                 } else if (!tryOffline || !OfflineWirelessDebugging.connect(context, adb)) {
                     return Result.NeedsWifi
                 }
                 switchToTcpMode(context, adb)
             }
+            keepAdbAlive(context, adb)
             grantSelfPermissions(context, adb)
             client.exit() // a stale server from an older install still holds the port
             shell(adb, launchCommand(context, client))
@@ -150,10 +159,60 @@ object ShellLauncher {
         check(adb.isConnected || adb.autoConnect(context, CONNECT_TIMEOUT_MS)) { "Wireless debugging dropped" }
     }
 
-    private fun isOnWifi(context: Context): Boolean {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java)
-        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    /** Wireless debugging over mDNS, with a few tries (it is slow to show up on some phones). */
+    private fun connectWireless(context: Context, adb: GatewayAdbManager): Boolean {
+        repeat(CONNECT_ATTEMPTS) { attempt ->
+            enableWirelessDebugging(context)
+            val ok = runCatching { adb.autoConnect(context, CONNECT_TIMEOUT_MS) }
+                .onFailure {
+                    if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it
+                    Log.i(TAG, "Wireless debugging not found (try ${attempt + 1}): ${it.message}")
+                }
+                .getOrDefault(false)
+            if (ok && adb.isConnected) return true
+            runCatching { adb.disconnect() }
+            Thread.sleep(1_500)
+        }
+        return false
+    }
+
+    /**
+     * Keeps adbd running when Wi-Fi goes away: with USB debugging off, Android stops adbd (and the
+     * audio helper with it) as soon as Wireless debugging switches off on Wi-Fi loss. Also stops
+     * Android from forgetting the pairing after 7 days. Best effort; restores the loopback
+     * connection if the phone restarts adbd while applying it.
+     */
+    private fun keepAdbAlive(context: Context, adb: GatewayAdbManager) {
+        val cr = context.contentResolver
+        val usbOn = runCatching { Settings.Global.getInt(cr, Settings.Global.ADB_ENABLED, 0) == 1 }.getOrDefault(false)
+        val noTimeout = runCatching { Settings.Global.getLong(cr, ADB_ALLOWED_CONNECTION_TIME, -1L) == 0L }.getOrDefault(false)
+        if (usbOn && noTimeout) return
+        val commands = buildList {
+            if (!usbOn) add("settings put global ${Settings.Global.ADB_ENABLED} 1")
+            if (!noTimeout) add("settings put global $ADB_ALLOWED_CONNECTION_TIME 0")
+        }
+        runCatching { shell(adb, commands.joinToString("; ")) }
+            .onSuccess { Log.i(TAG, "adbd kept alive without Wi-Fi (USB debugging on, no authorization timeout)") }
+            .onFailure { Log.w(TAG, "could not keep adbd alive", it) }
+        // Some phones restart adbd when USB debugging changes; the old connection may look alive
+        // but be dead, so connect again (TCP mode survives an adbd restart until reboot).
+        runCatching { adb.disconnect() }
+        Thread.sleep(1_000)
+        check(connectLoopback(adb) || (wifiConnected(context) && connectWireless(context, adb))) { "adbd restarted and could not be reached again" }
+    }
+
+    /**
+     * Any Wi-Fi network is connected, even one without internet (a hotspot, or Wi-Fi while mobile
+     * data is the default network). Wireless debugging only needs the Wi-Fi link, not internet.
+     */
+    fun wifiConnected(context: Context): Boolean {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        @Suppress("DEPRECATION")
+        return runCatching {
+            connectivity.allNetworks.any { network ->
+                connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrDefault(false)
     }
 
     /**
@@ -243,4 +302,6 @@ object ShellLauncher {
 
     private const val KEY_PAIRED = "paired"
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
+    /** "Disable adb authorization timeout" in Developer options when 0. */
+    private const val ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"
 }

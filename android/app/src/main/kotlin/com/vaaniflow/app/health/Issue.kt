@@ -80,11 +80,11 @@ internal object Issues {
     )
     val audioNeedsWifi = Issue(
         IssueKind.AUDIO_NEEDS_WIFI, "VaaniFlow AI is paused: join Wi-Fi once",
-        "The phone restarted and couldn't start call audio without Wi-Fi. Calls ring normally.",
+        "Call audio stopped (usually after a restart) and couldn't start without Wi-Fi. Calls ring normally. VaaniFlow keeps trying by itself.",
         listOf(
-            "Connect to any Wi-Fi for a moment (another phone's hotspot works too).",
+            "Connect to any Wi-Fi for a moment (another phone's hotspot works too, internet not needed).",
             "VaaniFlow starts by itself. This alert goes away within a minute.",
-            "After that you can switch back to mobile data.",
+            "After that you can turn Wi-Fi off. Call audio keeps working on mobile data until the next restart.",
         ),
         "Open Wi-Fi",
     )

@@ -16,7 +16,6 @@ import com.vaaniflow.app.config.GatewayConfigStore
 import com.vaaniflow.app.license.LicenseManager
 import com.vaaniflow.app.shell.ShellLauncher
 import com.vaaniflow.app.telecom.CallRegistry
-import com.vaaniflow.app.transport.DeviceHealth
 import com.vaaniflow.app.transport.GatewayRuntime
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
@@ -35,6 +34,8 @@ object HealthMonitor {
     private const val AUDIO_GRACE_MS = 150_000L
     private const val AUTO_START_EVERY_MS = 2 * 60_000L
     private const val AUTO_REPAIR_EVERY_MS = 10 * 60_000L
+    /** Without Wi-Fi a full start takes up to two minutes (local hotspot): not too often. */
+    private const val OFFLINE_START_EVERY_MS = 20 * 60_000L
     private const val ONGOING_CALLS = "android.permission.MANAGE_ONGOING_CALLS"
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "health-check") }
@@ -50,6 +51,7 @@ object HealthMonitor {
     private var audioDownSince: Long? = null
     private var lastAutoStart = 0L
     private var lastAutoRepair = 0L
+    private var lastOfflineStart = 0L
 
     fun addListener(listener: () -> Unit) = listeners.add(listener)
     fun removeListener(listener: () -> Unit) = listeners.remove(listener)
@@ -117,7 +119,7 @@ object HealthMonitor {
                 if (now - since > AUDIO_GRACE_MS) {
                     out += when (val last = ShellLauncher.lastResult) {
                         is ShellLauncher.Result.Failed -> Issues.audioStopped(last.reason)
-                        else -> if (DeviceHealth.isOnWifi(context)) Issues.audioStopped(null) else Issues.audioNeedsWifi
+                        else -> if (ShellLauncher.wifiConnected(context)) Issues.audioStopped(null) else Issues.audioNeedsWifi
                     }
                 }
             }
@@ -138,15 +140,21 @@ object HealthMonitor {
             (mode == AppOpsManager.MODE_DEFAULT && context.checkSelfPermission(ONGOING_CALLS) == PackageManager.PERMISSION_GRANTED)
     }
 
-    /** What the app fixes without the owner: start call audio on Wi-Fi, re-grant call access. */
+    /**
+     * What the app fixes without the owner: restarts call audio (on mobile data too: adbd stays
+     * reachable on 127.0.0.1 once set up, and every 20 minutes it tries the full start without
+     * Wi-Fi), and re-grants call access.
+     */
     private fun selfHeal(context: Context, found: List<Issue>) {
         if (AiSettings.load(context).mode == AiSettings.Mode.OFF || !ShellLauncher.isPaired(context)) return
         val now = System.currentTimeMillis()
         val idle = CallRegistry.snapshot().isEmpty()
         val audioDown = audioDownSince != null
-        if (audioDown && DeviceHealth.isOnWifi(context) && now - lastAutoStart > AUTO_START_EVERY_MS) {
+        if (audioDown && now - lastAutoStart > AUTO_START_EVERY_MS) {
             lastAutoStart = now
-            healer.execute { Log.i(TAG, "auto start call audio: ${ShellLauncher.ensureRunning(context)}") }
+            val offline = idle && !ShellLauncher.wifiConnected(context) && now - lastOfflineStart > OFFLINE_START_EVERY_MS
+            if (offline) lastOfflineStart = now
+            healer.execute { Log.i(TAG, "auto start call audio (offline=$offline): ${ShellLauncher.ensureRunning(context, tryOffline = offline)}") }
         } else if (found.any { it.kind == IssueKind.CALLS_ACCESS } && idle && now - lastAutoRepair > AUTO_REPAIR_EVERY_MS) {
             // A fresh start of the helper re-runs the grants (needs a reachable adbd).
             lastAutoRepair = now

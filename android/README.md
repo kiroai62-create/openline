@@ -16,7 +16,17 @@ Wireless debugging once on Wi-Fi. Nothing else changes on the phone.
 - **VaaniFlow AI** (opens first): AI on/off, when the AI answers (ring first / instantly / off), ring seconds, AI calls back missed calls, saved contacts ring normally, SIM the AI handles, business hours, setup checklist (QR pairing, call audio, battery) and advanced settings.
 - **Give to AI**: a floating button over the phone's own call screen while a call rings or the owner is talking. The same button is in the call notification (also on the lock screen), next to **Take over** and **Hang up** while the AI talks.
 - **Notifications**: the call controls above, a status notification with **Turn AI off/on**, and problem alerts (below). The phone's dialer keeps posting missed calls.
-- **Problem alerts** (`health/`): every minute, on app open and after each call-audio start the app checks everything the AI needs: Android 12+, notifications on, QR connected, server reachable (2 min grace), licence active, phone/contacts/call-log permissions, call-audio setup, helper running (2.5 min grace; "join Wi-Fi once" or "stopped" with the reason), call access (`MANAGE_ONGOING_CALLS`), "Display over other apps" and battery exemption. Each problem gets its own notification with numbered fix steps and a fix button. It stays until the problem is gone; swiped away, it comes back (quietly). Tapping it opens the app straight at the fix (QR scanner, Wi-Fi panel, setup guide, permission prompt, battery or overlay screen, restart/repair). The AI tab lists the same problems under **Needs attention**, other tabs show a banner. The app also fixes some by itself: it restarts call audio when on Wi-Fi and re-grants call access when the phone is idle. With the AI switched off, no alerts are posted.
+- **Problem alerts** (`health/`): every minute, on app open and after each call-audio start the app checks everything the AI needs: Android 12+, notifications on, QR connected, server reachable (2 min grace), licence active, phone/contacts/call-log permissions, call-audio setup, helper running (2.5 min grace; "join Wi-Fi once" or "stopped" with the reason), call access (`MANAGE_ONGOING_CALLS`), "Display over other apps" and battery exemption. Each problem gets its own notification with numbered fix steps and a fix button. It stays until the problem is gone; swiped away, it comes back (quietly). Tapping it opens the app straight at the fix (QR scanner, Wi-Fi panel, setup guide, permission prompt, battery or overlay screen, restart/repair). The AI tab lists the same problems under **Needs attention**, other tabs show a banner. The app also fixes some by itself: it restarts call audio (on Wi-Fi or mobile data, with a full no-Wi-Fi start every 20 minutes) and re-grants call access when the phone is idle. With the AI switched off, no alerts are posted.
+
+## Wi-Fi only once
+
+The call-audio helper is started through the phone's own adbd (Wireless debugging), which Android
+only runs on Wi-Fi. After the first start the app switches adbd to TCP mode on 127.0.0.1:5555 and
+keeps **USB debugging on**: without it, Android stops adbd (and the helper) the moment Wi-Fi
+disconnects. It also turns off the 7-day adb authorization timeout so the pairing isn't forgotten.
+Result: after pairing on Wi-Fi once, call audio keeps working on mobile data until the next
+reboot. After a reboot without Wi-Fi the app tries to start without it (up to 2 minutes); if the
+phone refuses, it asks to join any Wi-Fi (a hotspot without internet is enough) for a moment.
 
 ## Personal calls vs AI calls
 
