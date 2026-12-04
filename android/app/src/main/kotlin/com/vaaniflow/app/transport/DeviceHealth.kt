@@ -35,6 +35,10 @@ object DeviceHealth {
                 },
             )
         }
+        // Why call audio is down, and the last start attempt's steps (dashboard → Phones).
+        com.vaaniflow.app.shell.ShellLauncher.lastReason()?.let { json.put("audioError", it.take(200)) }
+        com.vaaniflow.app.shell.ShellLauncher.lastLog.takeIf { it.isNotEmpty() }
+            ?.let { json.put("audioLog", it.takeLast(12).joinToString("\n").take(1500)) }
         json.put("appVersion", BuildConfig.VERSION_NAME)
         json.put("android", Build.VERSION.RELEASE)
         json.put("model", "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".take(64))

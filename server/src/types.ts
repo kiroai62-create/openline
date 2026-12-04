@@ -37,6 +37,8 @@ export interface DeviceHealth {
   carrier?: string;
   /** Call-audio helper: "running" | "stopped" | "pairing_required" | "unsupported" */
   audio?: string;
+  audioError?: string;
+  audioLog?: string;
   appVersion?: string;
   android?: string;
   model?: string;

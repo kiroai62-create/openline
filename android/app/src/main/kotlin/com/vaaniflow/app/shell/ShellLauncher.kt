@@ -66,6 +66,21 @@ object ShellLauncher {
     var lastResult: Result? = null
         private set
 
+    /** What the last start attempt did, step by step (shown in the app and on the dashboard). */
+    @Volatile
+    var lastLog: List<String> = emptyList()
+        private set
+    private val log = mutableListOf<String>()
+
+    private fun step(text: String) {
+        Log.i(TAG, text)
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        synchronized(log) { log += "$time $text" }
+    }
+
+    /** Short reason why call audio is down, or null. */
+    fun lastReason(): String? = (lastResult as? Result.Failed)?.reason
+
     /**
      * Ensures the shell server is running (re-enabling Wireless debugging if allowed).
      * [tryOffline]: without Wi-Fi, spend up to two minutes starting Wireless debugging anyway
@@ -73,14 +88,25 @@ object ShellLauncher {
      * Serialized: concurrent launches would kill each other's server (`pkill`) and race for the port.
      */
     @Synchronized
-    fun ensureRunning(context: Context, tryOffline: Boolean = false): Result =
-        launch(context, tryOffline).also { result ->
+    fun ensureRunning(context: Context, tryOffline: Boolean = false): Result {
+        synchronized(log) { log.clear() }
+        var result = launch(context, tryOffline)
+        // A failure right after setup is often adbd restarting (USB debugging just switched on):
+        // one more try a few seconds later, on the new adbd.
+        if (result is Result.Failed) {
+            step("retrying in 4 s after: ${result.reason}")
+            Thread.sleep(4_000)
+            result = launch(context, tryOffline)
+        }
+        if (result != Result.Running || log.isNotEmpty()) lastLog = synchronized(log) { log.toList() }
+        return result.also { result ->
             if (result != Result.Running) Log.w(TAG, "shell server not running: $result")
             lastKnownRunning = result == Result.Running
             // "Needs Wi-Fi" from a quick check is expected while a fuller attempt may follow.
             if (result != Result.NeedsWifi || tryOffline || lastResult == null) lastResult = result
             com.vaaniflow.app.health.HealthMonitor.checkSoon(context)
         }
+    }
 
     private fun launch(context: Context, tryOffline: Boolean): Result {
         val client = ShellClient(context)
@@ -91,6 +117,7 @@ object ShellLauncher {
         return try {
             prepare()
             if (!adb.isConnected && !connectLoopback(adb)) {
+                step(if (wifiConnected(context)) "no adbd on 127.0.0.1:$TCP_PORT; using Wireless debugging (Wi-Fi connected)" else "no adbd on 127.0.0.1:$TCP_PORT and no Wi-Fi")
                 if (wifiConnected(context)) {
                     if (!connectWireless(context, adb)) {
                         return Result.Failed("Wireless debugging not reachable. Open Developer options and check Wireless debugging is on.")
@@ -101,19 +128,35 @@ object ShellLauncher {
                 switchToTcpMode(context, adb)
             }
             keepAdbAlive(context, adb)
+            step("connected to adbd")
             grantSelfPermissions(context, adb)
             client.exit() // a stale server from an older install still holds the port
-            shell(adb, launchCommand(context, client))
+            val out = shell(adb, launchCommand(context, client))
+            if (out.isNotBlank()) step("launch output: ${out.trim().take(200)}")
             repeat(30) {
-                if (client.isRunning()) return Result.Running
+                if (client.isRunning()) {
+                    // Some phones restart adbd a moment later (USB setting applied late), which
+                    // ends the helper: make sure it is still up before saying it runs.
+                    Thread.sleep(4_000)
+                    if (client.isRunning()) {
+                        step("audio helper running")
+                        return Result.Running
+                    }
+                    step("audio helper stopped right after starting")
+                    runCatching { adb.disconnect() }
+                    return Result.Failed("audio helper stopped right after starting (adbd restarted)")
+                }
                 Thread.sleep(200)
             }
-            Result.Failed("shell server did not start")
+            step("audio helper did not start")
+            Result.Failed("audio helper did not start")
         } catch (e: io.github.muntashirakon.adb.AdbPairingRequiredException) {
+            step("adbd says this phone must be paired again")
             prefs(context).edit().putBoolean(KEY_PAIRED, false).apply()
             Result.PairingRequired
         } catch (e: Exception) {
             Log.e(TAG, "launch failed", e)
+            step("failed: ${e.message ?: e}")
             runCatching { adb.disconnect() } // a dead connection (network switched) would be reused otherwise
             Result.Failed(e.message ?: e.toString())
         }
@@ -150,11 +193,11 @@ object ShellLauncher {
         repeat(10) {
             Thread.sleep(700)
             if (connectLoopback(adb)) {
-                Log.i(TAG, "adbd now in TCP mode on $TCP_PORT")
+                step("adbd in TCP mode on 127.0.0.1:$TCP_PORT")
                 return
             }
         }
-        Log.w(TAG, "adbd TCP mode unavailable; staying on Wireless debugging")
+        step("this phone refused TCP mode; staying on Wireless debugging (needs Wi-Fi)")
         enableWirelessDebugging(context)
         check(adb.isConnected || adb.autoConnect(context, CONNECT_TIMEOUT_MS)) { "Wireless debugging dropped" }
     }
@@ -163,10 +206,22 @@ object ShellLauncher {
     private fun connectWireless(context: Context, adb: GatewayAdbManager): Boolean {
         repeat(CONNECT_ATTEMPTS) { attempt ->
             enableWirelessDebugging(context)
+            // Faster than mDNS where the phone lets apps read it.
+            val tlsPort = systemProperty("service.adb.tls.port")?.toIntOrNull()
+            if (tlsPort != null && tlsPort > 0) {
+                val direct = runCatching { adb.connect("127.0.0.1", tlsPort) }
+                    .onFailure { if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it }
+                    .getOrDefault(false)
+                if (direct && adb.isConnected) {
+                    step("connected to Wireless debugging on port $tlsPort")
+                    return true
+                }
+                runCatching { adb.disconnect() }
+            }
             val ok = runCatching { adb.autoConnect(context, CONNECT_TIMEOUT_MS) }
                 .onFailure {
                     if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it
-                    Log.i(TAG, "Wireless debugging not found (try ${attempt + 1}): ${it.message}")
+                    step("Wireless debugging not found (try ${attempt + 1}): ${it.message}")
                 }
                 .getOrDefault(false)
             if (ok && adb.isConnected) return true
@@ -192,13 +247,16 @@ object ShellLauncher {
             if (!noTimeout) add("settings put global $ADB_ALLOWED_CONNECTION_TIME 0")
         }
         runCatching { shell(adb, commands.joinToString("; ")) }
-            .onSuccess { Log.i(TAG, "adbd kept alive without Wi-Fi (USB debugging on, no authorization timeout)") }
-            .onFailure { Log.w(TAG, "could not keep adbd alive", it) }
-        // Some phones restart adbd when USB debugging changes; the old connection may look alive
-        // but be dead, so connect again (TCP mode survives an adbd restart until reboot).
+            .onSuccess { step("USB debugging on, authorization timeout off (keeps audio running without Wi-Fi)") }
+            .onFailure { step("could not switch on USB debugging: ${it.message}") }
+        // Turning on USB debugging makes some phones restart adbd a few seconds later. Wait for
+        // that, then connect again (TCP mode survives an adbd restart until reboot).
         runCatching { adb.disconnect() }
-        Thread.sleep(1_000)
-        check(connectLoopback(adb) || (wifiConnected(context) && connectWireless(context, adb))) { "adbd restarted and could not be reached again" }
+        repeat(6) { i ->
+            Thread.sleep(if (i == 0) 4_000 else 2_000)
+            if (connectLoopback(adb) || (wifiConnected(context) && connectWireless(context, adb))) return
+        }
+        error("adbd restarted and could not be reached again")
     }
 
     /**
@@ -291,6 +349,10 @@ object ShellLauncher {
         if (output.isNotBlank()) Log.i(TAG, "shell output: ${output.trim()}")
         return output.toString()
     }
+
+    private fun systemProperty(name: String): String? = runCatching {
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /** libadb reaches the platform Conscrypt through hidden APIs. */
     private fun prepare() {

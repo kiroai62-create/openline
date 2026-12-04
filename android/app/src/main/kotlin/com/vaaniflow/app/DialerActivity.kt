@@ -314,7 +314,7 @@ class DialerActivity : ComponentActivity() {
             else -> when (audioStatus) {
                 null -> Triple(false, "Checking…", null)
                 CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
-                CallAudioBridge.Status.STOPPED -> if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, "Set up, but stopped.", "Start")
+                CallAudioBridge.Status.STOPPED -> if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, ShellLauncher.lastReason()?.let { "Set up, but stopped: $it. Tap Start to try again." } ?: "Set up, but stopped. Tap Start.", "Start")
                 CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", "Set up")
             }
         }
@@ -427,6 +427,23 @@ class DialerActivity : ComponentActivity() {
             .show()
     }
 
+    /** What the start attempt did, so the owner can send it to support (also on the dashboard). */
+    private fun showStartLog(reason: String) {
+        if (isFinishing) return
+        val steps = ShellLauncher.lastLog.joinToString("\n")
+        val text = "Reason: $reason\n\n$steps\n\nApp ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
+        AlertDialog.Builder(this)
+            .setTitle("AI call audio didn't start")
+            .setMessage(text + "\n\nTry: Developer options → turn Wireless debugging off and on, tap Start again. Still failing: tap Set up and pair again.")
+            .setPositiveButton("Copy details") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("VaaniFlow call audio", text))
+                toast("Copied. Paste it in WhatsApp to send it.")
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun openWifiSettings() {
         runCatching { startActivity(Intent(Settings.Panel.ACTION_WIFI)) }
             .recoverCatching { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
@@ -435,9 +452,10 @@ class DialerActivity : ComponentActivity() {
 
     private fun restartAudio() {
         wifiPromptShown = false
-        if (!com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) toast("Starting AI call audio without Wi-Fi. This can take up to 2 minutes.")
+        toast(if (!ShellLauncher.wifiConnected(this)) "Starting AI call audio without Wi-Fi. This can take up to 2 minutes." else "Starting AI call audio…")
         CallAudioBridge.restart(this) { result ->
             runOnUiThread {
+                if (result is ShellLauncher.Result.Failed) showStartLog(result.reason)
                 if (result == ShellLauncher.Result.NeedsWifi) {
                     needsWifi = true
                     audioStatus = CallAudioBridge.Status.STOPPED

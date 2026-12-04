@@ -1870,7 +1870,7 @@ function deviceHtml(d) {
       ${stat("Call audio", audioText[0], audioText[1])}
       ${stat("Last report", h.reportedAt ? timeAgo(h.reportedAt) : "—")}
     </div>
-    ${h.audio === "stopped" ? `<p class="hint" style="margin-top:12px">Call audio needs the phone on Wi-Fi once to start. Open the VaaniFlow app on the phone.</p>` : ""}
+    ${h.audio === "stopped" ? `<p class="hint" style="margin-top:12px">${h.audioError ? `Call audio stopped: <b>${esc(h.audioError)}</b>. ` : ""}Open the VaaniFlow app on the phone and tap Start.</p>${h.audioLog ? `<details style="margin-top:6px"><summary class="small muted">What the phone tried</summary><pre class="code-block" style="white-space:pre-wrap;font-size:12px">${esc(h.audioLog)}</pre></details>` : ""}` : ""}
     ${stale && d.health ? `<p class="hint" style="margin-top:12px">Shown values are from the last report before it went offline.</p>` : ""}
   </div>`;
 }
@@ -2084,7 +2084,7 @@ function renderDashboard() {
     const who = esc(d.name || d.id) + (c ? ` (${esc(c.name)})` : "");
     const h = d.health || {};
     if (!d.connected) alerts.push(`<b>${who} is offline</b> since ${timeAgo(d.lastSeenAt)}. Calls to it are not answered by the AI. Check its internet and open the app.`);
-    else if (h.audio && h.audio !== "running") alerts.push(`<b>${who}: call audio is ${esc((AUDIO_TEXT[h.audio] || [h.audio])[0]).toLowerCase()}</b>. Connect the phone to Wi-Fi and open the app.`);
+    else if (h.audio && h.audio !== "running") alerts.push(`<b>${who}: call audio is ${esc((AUDIO_TEXT[h.audio] || [h.audio])[0]).toLowerCase()}</b>${h.audioError ? ` (${esc(h.audioError)})` : ""}. Open the app on the phone and tap Start; details under <a href="#/connection">Phones</a>.`);
     else if (h.battery !== undefined && h.battery < 20 && !h.charging) alerts.push(`<b>${who}: battery ${h.battery}%</b> and not charging.`);
   }
   if (t.bookingFailed) alerts.push(`<b>${t.bookingFailed} booking link${t.bookingFailed > 1 ? "s" : ""} could not be sent</b> in this period. Check the WhatsApp gateway with <b>Send test</b> on the Clients page.`);
