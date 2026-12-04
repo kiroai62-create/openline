@@ -232,6 +232,22 @@ export const analyticsQuerySchema = z.object({
   tzOffset: z.coerce.number().int().min(-840).max(840).default(0),
 });
 
+export const callSearchSchema = analyticsQuerySchema.extend({
+  q: z.string().trim().max(100).optional(),
+  filter: z.enum(["all", "incoming", "outgoing", "answered", "missed", "ai", "booking", "message"]).default("all"),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const patientListSchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  filter: z.enum(["all", "missed", "waiting", "whatsapp", "calls"]).default("all"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).max(1000000).default(0),
+});
+
+export const insightsSettingsSchema = z.object({ ai: z.boolean() });
+
 export const whatsappTestSchema = z.object({ to: z.string().trim().min(5).max(32) });
 
 /** Built-in WhatsApp automation settings (per business). */

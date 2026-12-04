@@ -27,6 +27,9 @@ import {
   whatsappTestSchema,
   createClientSchema,
   analyticsQuerySchema,
+  callSearchSchema,
+  patientListSchema,
+  insightsSettingsSchema,
   routingSchema,
   fallbackTextSchema,
   planSchema,
@@ -52,6 +55,8 @@ import { PRESETS, type AiRouter } from "./ai/router.js";
 import type { FallbackAudio } from "./ai/fallback-audio.js";
 import type { WhatsAppManager } from "./whatsapp/manager.js";
 import { registerWhatsAppRoutes } from "./whatsapp/routes.js";
+import type { Insights } from "./insights.js";
+import type { Patients } from "./patients.js";
 
 export interface AppDependencies {
   auth: AuthService;
@@ -73,6 +78,10 @@ export interface AppDependencies {
   multiClient?: boolean;
   /** Built-in WhatsApp automation (linked numbers, AI replies, inbox). */
   whatsapp?: WhatsAppManager;
+  /** Treatment report (what calls and chats were about). */
+  insights?: Insights;
+  /** Everyone who called or wrote, with their calls and chats together. */
+  patients?: Patients;
 }
 
 export function createApp(deps: AppDependencies) {
@@ -1057,6 +1066,60 @@ export function createApp(deps: AppDependencies) {
     const parsed = analyticsQuerySchema.safeParse(request.query);
     if (!parsed.success) return validationError(response, parsed.error.issues);
     return response.json(deps.analytics.report(parsed.data));
+  });
+
+  // Every call of the period, searchable and page by page.
+  app.get("/v1/analytics/calls", (request, response) => {
+    if (!deps.analytics) return response.status(404).json(errorBody("NOT_FOUND", "analytics unavailable"));
+    const parsed = callSearchSchema.safeParse(request.query);
+    if (!parsed.success) return validationError(response, parsed.error.issues);
+    return response.json(deps.analytics.searchCalls(parsed.data));
+  });
+
+  // CSV downloads of everything in the period (Excel opens them; Hindi shows correctly).
+  const sendCsv = (response: Response, name: string, body: string) => {
+    response.setHeader("content-type", "text/csv; charset=utf-8");
+    response.setHeader("content-disposition", `attachment; filename="${name}-${new Date().toISOString().slice(0, 10)}.csv"`);
+    response.setHeader("cache-control", "no-store");
+    return response.send(body);
+  };
+  app.get("/v1/export/calls.csv", (request, response) => {
+    if (!deps.analytics) return response.status(404).json(errorBody("NOT_FOUND", "analytics unavailable"));
+    const parsed = callSearchSchema.safeParse(request.query);
+    if (!parsed.success) return validationError(response, parsed.error.issues);
+    return sendCsv(response, "calls", deps.analytics.callsCsv(parsed.data));
+  });
+  app.get("/v1/export/whatsapp.csv", (request, response) => {
+    if (!deps.analytics) return response.status(404).json(errorBody("NOT_FOUND", "analytics unavailable"));
+    const parsed = analyticsQuerySchema.safeParse(request.query);
+    if (!parsed.success) return validationError(response, parsed.error.issues);
+    return sendCsv(response, "whatsapp", deps.analytics.whatsappCsv(parsed.data));
+  });
+
+  // Treatment report: label what is waiting now, and choose AI or keywords.
+  app.post("/v1/analytics/topics/run", async (_request, response) => {
+    if (!deps.insights) return response.status(404).json(errorBody("NOT_FOUND", "unavailable"));
+    const labelled = await deps.insights.run();
+    return response.json({ labelled, pending: deps.insights.pending() });
+  });
+  app.put("/v1/analytics/topics/settings", (request, response) => {
+    if (!deps.insights) return response.status(404).json(errorBody("NOT_FOUND", "unavailable"));
+    const parsed = insightsSettingsSchema.safeParse(request.body);
+    if (!parsed.success) return validationError(response, parsed.error.issues);
+    return response.json({ settings: deps.insights.updateSettings(parsed.data) });
+  });
+
+  // ---- Patients: one person's calls and WhatsApp chats together ----
+  app.get("/v1/patients", (request, response) => {
+    if (!deps.patients) return response.status(404).json(errorBody("NOT_FOUND", "unavailable"));
+    const parsed = patientListSchema.safeParse(request.query);
+    if (!parsed.success) return validationError(response, parsed.error.issues);
+    return response.json(deps.patients.list(parsed.data));
+  });
+  app.get("/v1/patients/:key", (request, response) => {
+    const detail = deps.patients?.detail(request.params.key);
+    if (!detail) return response.status(404).json(errorBody("NOT_FOUND", "patient not found"));
+    return response.json(detail);
   });
 
   app.get("/v1/clients", (_request, response) => {

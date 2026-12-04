@@ -81,7 +81,23 @@ curl -X POST -H "x-api-key: <API_KEY>" https://<address>/v1/ai/providers/<id>/te
 `https://<address>/console` kholein → pehla account banayein (email + password). **Setup key**
 maange to `HTTP_GATEWAY_API_KEY` (ya `data/api-key.txt` wali key) daalein. Iske baad sab console se:
 
-- **Dashboard:** calls, answered/missed, WhatsApp
+- **Dashboard:** period chuno (aaj, 7/30/90 din, 12 mahine), sab numbers us period ke:
+  - Calls: total, answered, missed, AI ne li, booking link, staff ke liye message, unique callers,
+    talk time, har din ka chart, busiest hours
+  - WhatsApp: messages aaye, kitne patients ne likha, AI replies, staff replies, AI ka average
+    reply time, staff ke intezaar mein, fail hue messages, har din ka chart
+  - **What patients asked about:** root canal, implant, braces, extraction, cosmetic, filling,
+    check-up, dard, fees, timing/location, appointment. Calls aur WhatsApp alag-alag. Label AI
+    lagata hai (har call/chat pe thode tokens); "Use AI" band karo to sirf keywords (free).
+    Call khatam hone ya chat 20 minute shaant rehne ke baad 5 minute ke andar label lagta hai,
+    ya "Update now" dabao.
+  - **Calls list:** saari calls, 50 per page, number / naam / baat ke shabd se search, filter
+    (missed, AI, link sent, message...). Click karo to transcript aur details.
+  - **Calls CSV / WhatsApp CSV:** period ki har call (transcript aur topics ke saath) aur har
+    WhatsApp message Excel mein. Hindi sahi dikhti hai.
+- **Patients:** har patient ek jagah (number ke last 10 digit se calls aur WhatsApp jude): naam,
+  calls, missed, messages, topics, last contact. Patient kholo to poori history din-wise:
+  calls (transcript ke saath), staff ke liye message, aur har WhatsApp message.
 - **Live calls:** receptionist ki jaankari, voice, auto-answer
 - **WhatsApp:** clinic ka number QR se link karein (WhatsApp → Linked devices). AI khud reply
   karta hai, inbox mein saari chats, staff reply kare to us chat mein AI ruk jaata hai. Booking

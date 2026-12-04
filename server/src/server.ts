@@ -18,6 +18,8 @@ import { SaasStore } from "./saas.js";
 import { Billing } from "./billing.js";
 import { HttpWebhookDispatcher, type WebhookDispatcher } from "./webhooks.js";
 import { seedClinic, type ClinicProfile } from "./clinic.js";
+import { Insights } from "./insights.js";
+import { Patients } from "./patients.js";
 import { WhatsAppStore } from "./whatsapp/store.js";
 import { WhatsAppManager, type WaSocketFactory } from "./whatsapp/manager.js";
 
@@ -77,6 +79,7 @@ export interface GatewayServer {
   saas: SaasStore;
   billing: Billing;
   whatsapp: WhatsAppManager;
+  insights: Insights;
 }
 
 export function createGatewayServer(options: GatewayServerOptions): GatewayServer {
@@ -128,6 +131,13 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     if (!config.get("brandName")) config.update({ brandName: options.clientName });
   }
   const fallback = new FallbackAudio(settings, router);
+  // Treatment report: label finished calls and quiet WhatsApp chat-days in the background.
+  const insights = new Insights(db, settings, router);
+  if (options.dataDir) {
+    const label = () => void insights.run().catch((error) => console.warn(`insights: ${error instanceof Error ? error.message : error}`));
+    setTimeout(label, 30_000).unref();
+    setInterval(label, 5 * 60_000).unref();
+  }
   // Record the "please hold" / "call later" phrases while providers work, and keep them fresh.
   if (options.dataDir) {
     setTimeout(() => void fallback.refresh(), 3_000).unref();
@@ -225,9 +235,9 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       }
     }
   };
-  const app = createApp({ auth, config, state, deviceChannel: deviceHub, events, media, agents, streams, clients, analytics: new Analytics(db), router, fallback, saas: saasOn ? saas : undefined, billing: saasOn ? billing : undefined, whatsapp, multiClient: options.multiClient || clients.list().length > 0 });
+  const app = createApp({ auth, config, state, deviceChannel: deviceHub, events, media, agents, streams, clients, analytics: new Analytics(db, insights), insights, patients: new Patients(db, insights), router, fallback, saas: saasOn ? saas : undefined, billing: saasOn ? billing : undefined, whatsapp, multiClient: options.multiClient || clients.list().length > 0 });
   httpServer = createServer(app);
   deviceHub.attach(httpServer);
   media.attach(httpServer);
-  return { httpServer, db, state, config, auth, deviceHub, events, media, agents, streams, clients, router, fallback, saas, billing, whatsapp };
+  return { httpServer, db, state, config, auth, deviceHub, events, media, agents, streams, clients, router, fallback, saas, billing, whatsapp, insights };
 }

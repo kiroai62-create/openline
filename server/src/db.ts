@@ -297,6 +297,25 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX wa_events_scope ON wa_events (scope, id DESC);
   `,
+  // Detailed analytics: what each call and each WhatsApp chat-day was about (treatments), and
+  // indexes for searching calls and patients by number.
+  `
+  CREATE TABLE topics (
+    kind TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'default',
+    phone TEXT,
+    topics TEXT NOT NULL,
+    method TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0,
+    at TEXT NOT NULL,
+    classified_at TEXT NOT NULL,
+    PRIMARY KEY (kind, ref)
+  );
+  CREATE INDEX topics_at ON topics (at);
+  CREATE INDEX calls_remote ON calls (remote_number);
+  CREATE INDEX wa_contacts_phone ON wa_contacts (phone);
+  `,
 ];
 
 function migrate(db: Database): void {

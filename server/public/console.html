@@ -221,6 +221,31 @@
   .chart .seg.missed { background: var(--bad); opacity: .85; }
   .chart .seg.other { background: var(--line); }
   .chart .col:hover .seg { filter: brightness(1.1); }
+  .chart .seg.wa-in { background: var(--brand); }
+  .chart .seg.wa-ai { background: var(--live); }
+  .chart .seg.wa-staff { background: var(--ring); }
+  .chart .duo { flex: 1; height: 100%; display: flex; gap: 1px; align-items: flex-end; min-width: 5px; }
+  .chart .duo .col { min-width: 2px; }
+  .sect-title { font-size: 15px; font-weight: 650; margin: 6px 0 12px; display: flex; align-items: center; gap: 8px; }
+  .hbars { padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .hbar { display: grid; grid-template-columns: 190px minmax(0, 1fr) 92px; gap: 12px; align-items: center; font-size: 13px; }
+  .hbar .track { height: 12px; background: var(--soft); border-radius: 6px; display: flex; overflow: hidden; }
+  .hbar .track i { display: block; height: 100%; }
+  .hbar .track i.c { background: var(--brand); } .hbar .track i.w { background: var(--live); }
+  .hbar .n { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .toolbar { display: flex; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line-2); flex-wrap: wrap; }
+  .toolbar .field { width: auto; flex: 1 1 200px; }
+  .toolbar select.field { flex: 0 1 190px; }
+  .pager { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 20px 14px; flex-wrap: wrap; }
+  .tl { list-style: none; margin: 0; padding: 6px 20px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .tl .day { font: 500 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-top: 10px; }
+  .tl .item { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--surface); }
+  .tl .item.wa-in { border-left: 3px solid var(--brand); } .tl .item.wa-out { border-left: 3px solid var(--live); }
+  .tl .item.call { border-left: 3px solid var(--ring); } .tl .item.call.missed { border-left-color: var(--bad); }
+  .tl .meta { font-size: 12px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tl .body { margin-top: 4px; font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+  .tl details summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  @media (max-width: 700px) { .hbar { grid-template-columns: minmax(0, 1fr) 80px; } .hbar .track { grid-column: 1 / -1; grid-row: 2; } }
   .chart-axis { display: flex; gap: 4px; padding: 0 20px 8px; font-size: 11px; color: var(--muted); }
   .chart-axis span { flex: 1; min-width: 3px; white-space: nowrap; overflow: visible; }
   .legend { display: flex; gap: 16px; padding: 4px 20px 16px; font-size: 12px; color: var(--muted); }
@@ -503,6 +528,7 @@
         <a href="#/overview" data-route="overview" data-role="customer"><svg class="i"><use href="#i-home"/></svg>Overview</a>
 
         <div class="nav-group" data-role="both">Engage</div>
+        <a href="#/patients" data-route="patients" data-role="admin"><svg class="i"><use href="#i-users"/></svg>Patients</a>
         <a href="#/whatsapp" data-route="whatsapp" data-role="both"><svg class="i"><use href="#i-chat"/></svg>WhatsApp<span class="badge-n" id="navWaBadge" hidden></span></a>
         <a href="#/business" data-route="business" data-role="customer"><svg class="i"><use href="#i-brief"/></svg>My business</a>
         <a href="#/phones" data-route="phones" data-role="customer"><svg class="i"><use href="#i-mobile"/></svg>Phones</a>
@@ -715,11 +741,14 @@
       <select class="field" id="dashDays" aria-label="Period" style="width:auto">
         <option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option>
       </select>
-      <button class="btn" id="dashCsv"><svg class="i"><use href="#i-ext"/></svg>Export CSV</button>
+      <button class="btn" id="dashCsv" title="Every call of the period with transcripts and topics"><svg class="i"><use href="#i-ext"/></svg>Calls CSV</button>
+      <button class="btn" id="dashWaCsv" title="Every WhatsApp message of the period"><svg class="i"><use href="#i-ext"/></svg>WhatsApp CSV</button>
     </div>
   </div>
   <ul class="alerts" id="dashAlerts"></ul>
   <div class="kpis" id="dashKpis"></div>
+  <h2 class="sect-title"><svg class="i"><use href="#i-chat"/></svg>WhatsApp in this period</h2>
+  <div class="kpis" id="dashWaKpis"></div>
   <div class="grid">
     <div>
       <section class="panel">
@@ -728,9 +757,29 @@
         <div class="legend"><span><i style="background:var(--brand)"></i>Answered</span><span><i style="background:var(--bad)"></i>Missed</span><span><i style="background:var(--line)"></i>Other</span></div>
       </section>
       <section class="panel">
+        <div class="panel-head"><h2>WhatsApp per day</h2><span class="muted small" id="dashWaDailyNote"></span></div>
+        <div class="chart" id="dashWaDaily"></div><div class="chart-axis" id="dashWaDailyAxis"></div>
+        <div class="legend"><span><i style="background:var(--brand)"></i>Received</span><span><i style="background:var(--live)"></i>AI replies</span><span><i style="background:var(--ring)"></i>Staff replies</span></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>What patients asked about</h2>
+          <div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="topicsAi"> Use AI</label>
+          <button class="btn sm" id="topicsRun"><svg class="i"><use href="#i-refresh"/></svg>Update now</button></div></div>
+        <div class="hbars" id="dashTopics"></div>
+        <div class="legend"><span><i style="background:var(--brand)"></i>Calls</span><span><i style="background:var(--live)"></i>WhatsApp chats</span><span class="grow"></span><span id="dashTopicsNote"></span></div>
+      </section>
+      <section class="panel">
         <div class="panel-head"><h2>Calls</h2><span class="muted small" id="dashCallCount"></span></div>
-        <div class="scroll-x"><table class="data"><thead><tr><th>Time</th><th>Caller</th><th>Client</th><th>Result</th><th class="num">Length</th><th>AI</th></tr></thead><tbody id="dashCalls"></tbody></table></div>
-        <p class="hint" style="padding:10px 20px 14px;margin:0">Click a call to open it with its transcript.</p>
+        <div class="toolbar">
+          <input class="field" id="callQ" type="search" placeholder="Search number, name or words from the call" aria-label="Search calls">
+          <select class="field" id="callFilter" aria-label="Show">
+            <option value="all">All calls</option><option value="incoming">Incoming</option><option value="outgoing">Outgoing</option>
+            <option value="answered">Answered</option><option value="missed">Missed</option><option value="ai">Answered by AI</option>
+            <option value="booking">Booking link sent</option><option value="message">Message for staff</option>
+          </select>
+        </div>
+        <div class="scroll-x"><table class="data"><thead><tr><th>Time</th><th>Caller</th><th>Result</th><th class="num">Length</th><th>AI</th><th>Topics</th></tr></thead><tbody id="dashCalls"></tbody></table></div>
+        <div class="pager"><span class="muted small" id="callPageInfo"></span><div class="row"><button class="btn sm" id="callPrev">Previous</button><button class="btn sm" id="callNext">Next</button></div></div>
       </section>
     </div>
     <aside>
@@ -741,6 +790,34 @@
       <section class="panel" id="dashClientsPanel"><div class="panel-head"><h2>By client</h2></div>
         <div class="scroll-x"><table class="data"><thead><tr><th>Client</th><th class="num">Calls</th><th class="num">Missed</th><th class="num">Links</th><th class="num">Min</th></tr></thead><tbody id="dashByClient"></tbody></table></div></section>
     </aside>
+  </div>
+</main>
+
+<!-- Patients (admin) --------------------------------------------------------------------------->
+<main class="page" data-page="patients" hidden>
+  <div class="page-head"><div><h1 class="title">Patients</h1><p class="lede">Everyone who called or wrote on WhatsApp. One person's calls and chats are joined by their number.</p></div></div>
+  <div class="kpis" id="ptKpis"></div>
+  <section class="panel">
+    <div class="toolbar">
+      <input class="field" id="ptQ" type="search" placeholder="Search name, number or tag" aria-label="Search patients">
+      <select class="field" id="ptFilter" aria-label="Show">
+        <option value="all">Everyone</option><option value="calls">Called</option><option value="whatsapp">Wrote on WhatsApp</option>
+        <option value="missed">Has missed calls</option><option value="waiting">Waiting for staff</option>
+      </select>
+    </div>
+    <div class="scroll-x"><table class="data"><thead><tr><th>Patient</th><th>Number</th><th class="num">Calls</th><th class="num">Missed</th><th class="num">WhatsApp</th><th>Topics</th><th>Last contact</th></tr></thead><tbody id="ptRows"></tbody></table></div>
+    <div class="pager"><span class="muted small" id="ptPageInfo"></span><div class="row"><button class="btn sm" id="ptPrev">Previous</button><button class="btn sm" id="ptNext">Next</button></div></div>
+  </section>
+</main>
+
+<main class="page" data-page="patient" hidden>
+  <a href="#/patients" class="small muted" style="display:inline-flex;gap:6px;align-items:center;margin-bottom:12px"><svg class="i" style="width:14px;height:14px"><use href="#i-back"/></svg>All patients</a>
+  <div class="page-head"><div><h1 class="title" id="pdName">Patient</h1><p class="lede" id="pdSub"></p></div>
+    <div class="row"><a class="btn" id="pdWa" href="#/whatsapp"><svg class="i"><use href="#i-chat"/></svg>Open chat</a></div></div>
+  <div class="kpis" id="pdKpis"></div>
+  <div class="grid">
+    <div><section class="panel"><div class="panel-head"><h2>History</h2><span class="muted small" id="pdCount"></span></div><ul class="tl" id="pdTimeline"></ul></section></div>
+    <aside><section class="panel"><div class="panel-head"><h2>Details</h2></div><div class="panel-body" id="pdDetails"></div></section></aside>
   </div>
 </main>
 
@@ -1274,7 +1351,7 @@ function toast(text) {
 
 // ---- Routing -------------------------------------------------------------------------------
 
-const ROUTES = ["customer", "myai", "dashboard", "customers", "plans", "billing", "home", "playground", "clients", "connection", "docs", "settings", "ai", "whatsapp", "overview", "business", "phones", "plan", "account"];
+const ROUTES = ["patients", "patient", "customer", "myai", "dashboard", "customers", "plans", "billing", "home", "playground", "clients", "connection", "docs", "settings", "ai", "whatsapp", "overview", "business", "phones", "plan", "account"];
 const CUSTOMER_ROUTES = ["overview", "business", "phones", "myai", "plan", "account", "whatsapp"];
 const SHARED_ROUTES = ["account", "whatsapp"];
 window.addEventListener("hashchange", onRoute);
@@ -1302,6 +1379,8 @@ function onRoute() {
   if (route === "whatsapp") loadWhatsApp();
   if (route === "clients") loadClients();
   if (route === "dashboard") loadDashboard();
+  if (route === "patients") loadPatients();
+  if (route === "patient") loadPatient();
   if (route === "home") renderHome();
   if (route === "customers") loadCustomers();
   if (route === "customer") loadCustomer360();
@@ -1964,6 +2043,7 @@ async function loadDashboard() {
     dash = report;
     dashLoadedAt = Date.now();
     renderDashboard();
+    loadCallPage();
   } catch (error) {
     $("dashUpdated").textContent = error.message;
   } finally {
@@ -2079,24 +2159,223 @@ function renderDashboard() {
     <td class="num">${b.bookingLinks || 0}</td><td class="num">${Math.round((b.talkSeconds || 0) / 60)}</td></tr>`).join("")
     : `<tr><td colspan="5" class="muted">No calls in this period.</td></tr>`;
 
-  // calls
-  $("dashCallCount").textContent = dash.calls.length >= 500 ? "latest 500" : `${dash.calls.length}`;
-  $("dashCalls").innerHTML = dash.calls.length ? dash.calls.slice(0, 200).map((c) => {
-    const result = c.missed ? `<span class="tag bad">Missed</span>`
-      : c.answeredAt ? `<span class="tag live">${c.endedAt ? "Answered" : "On call"}</span>`
-      : `<span class="tag">${esc(STATE_TEXT[c.state] || c.state)}</span>`;
-    return `<tr class="click" data-call="${esc(c.id)}">
+  renderWaDash();
+  renderTopics();
+}
+
+// ---- dashboard: WhatsApp numbers and chart for the chosen period ----
+function renderWaDash() {
+  const w = dash.whatsapp;
+  if (!w) return;
+  const t = w.totals, prev = w.previous, days = dash.range.days;
+  const period = days === 1 ? "yesterday" : `previous ${days} days`;
+  const delta = (now, before) => {
+    if (!before && !now) return `same as ${period}`;
+    if (!before) return `new vs ${period}`;
+    const d = Math.round(((now - before) / before) * 100);
+    return d ? `<span class="${d > 0 ? "up" : "down"}">${d > 0 ? "+" : "−"}${Math.abs(d)}%</span> vs ${period}` : `same as ${period}`;
+  };
+  const kpi = (k, v, d) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const replies = t.aiReplies + t.staffReplies;
+  $("dashWaKpis").innerHTML = [
+    kpi("Messages received", t.received, delta(t.received, prev.received)),
+    kpi("Patients who wrote", t.patients, `${t.newContacts} new · ${delta(t.patients, prev.patients)}`),
+    kpi("AI replies", t.aiReplies, `${pct(t.aiReplies, replies)}% of replies${t.avgReplyMs ? ` · ${(t.avgReplyMs / 1000).toFixed(1)} s avg` : ""}`),
+    kpi("Staff replies", t.staffReplies, `${pct(t.staffReplies, replies)}% of replies`),
+    kpi("Waiting for staff", w.waitingNow, w.waitingNow ? `<a href="#/whatsapp">Open inbox</a>` : "Nothing waiting"),
+    kpi("Not delivered", t.failed, t.fallbacks ? `${t.fallbacks} “busy” messages when the AI failed` : "Messages that failed to send"),
+  ].join("");
+  const daily = days > 90 ? weeklyWa(w.daily) : w.daily;
+  const max = Math.max(1, ...daily.map((d) => Math.max(d.received, d.aiReplies + d.staffReplies)));
+  const h = (n) => `${(n / max) * 100}%`;
+  $("dashWaDaily").innerHTML = daily.map((d) => `<div class="duo" title="${esc(d.label || d.day)}: ${d.received} received, ${d.aiReplies} AI replies, ${d.staffReplies} staff replies">
+    <div class="col"><div class="seg wa-in" style="height:${h(d.received)}"></div></div>
+    <div class="col"><div class="seg wa-ai" style="height:${h(d.aiReplies)}"></div><div class="seg wa-staff" style="height:${h(d.staffReplies)}"></div></div></div>`).join("");
+  const step = Math.ceil(daily.length / 10);
+  $("dashWaDailyAxis").innerHTML = daily.map((d, i) => `<span>${i % step === 0 ? esc(d.label || shortDay(d.day, days)) : ""}</span>`).join("");
+  $("dashWaDailyNote").textContent = `${t.received} received · ${replies} replies${days > 90 ? ", by week" : ""}`;
+}
+
+function weeklyWa(days) {
+  const out = [];
+  for (let i = 0; i < days.length; i += 7) {
+    const chunk = days.slice(i, i + 7);
+    const sum = (k) => chunk.reduce((n, d) => n + d[k], 0);
+    out.push({ day: chunk[0].day, label: shortDay(chunk[0].day, 30), received: sum("received"), aiReplies: sum("aiReplies"), staffReplies: sum("staffReplies") });
+  }
+  return out;
+}
+
+// ---- dashboard: treatment report ----
+const TOPIC_TEXT = {
+  root_canal: "Root canal (RCT)", implant: "Implants / missing teeth", braces: "Braces / alignment", extraction: "Extraction / wisdom tooth",
+  cosmetic: "Cosmetic / whitening / crown", filling: "Filling / cavity", checkup: "Check-up / cleaning / X-ray", pain: "Pain / swelling / emergency",
+  fees: "Fees / cost", timings_location: "Timings / location", appointment: "Appointment / booking", other: "Other",
+};
+const topicTags = (ids) => (ids || []).filter((id) => id !== "other").map((id) => `<span class="tag">${esc(TOPIC_TEXT[id] || id)}</span>`).join("");
+
+function renderTopics() {
+  const r = dash.topics;
+  if (!r) { $("dashTopics").innerHTML = `<div class="empty">Not available.</div>`; return; }
+  $("topicsAi").checked = r.settings?.ai !== false;
+  const max = Math.max(1, ...r.topics.map((t) => t.total));
+  $("dashTopics").innerHTML = r.topics.length ? r.topics.map((t) => `<div class="hbar"><span>${esc(t.label)}</span>
+      <span class="track" title="${t.calls} calls, ${t.chats} WhatsApp chats"><i class="c" style="width:${(t.calls / max) * 100}%"></i><i class="w" style="width:${(t.chats / max) * 100}%"></i></span>
+      <span class="n">${t.calls} · ${t.chats}</span></div>`).join("")
+    : `<div class="empty">No calls or chats labelled in this period yet. Labels are added a few minutes after a call ends or a chat goes quiet.</div>`;
+  $("dashTopicsNote").textContent = `${r.labelled} labelled${r.byAi ? ` (${r.byAi} by AI)` : ""}${r.pending ? ` · ${r.pending} waiting` : ""}`;
+}
+$("topicsRun").onclick = async () => {
+  const b = $("topicsRun"); b.disabled = true;
+  try { const r = await api("/v1/analytics/topics/run", { method: "POST" }); toast(`${r.labelled} labelled${r.pending ? `, ${r.pending} still waiting` : ""}.`); dashLoadedAt = 0; loadDashboard(); }
+  catch (e) { toast(e.message); } finally { b.disabled = false; }
+};
+$("topicsAi").onchange = async () => {
+  try { await api("/v1/analytics/topics/settings", { method: "PUT", body: JSON.stringify({ ai: $("topicsAi").checked }) }); toast($("topicsAi").checked ? "New labels use the AI." : "New labels use keywords only (no AI usage)."); }
+  catch (e) { toast(e.message); }
+};
+
+// ---- dashboard: every call of the period, searchable, page by page ----
+let callPage = 1;
+let callPageData = null;
+function dashQuery() {
+  const clientId = $("dashClient").value || "all";
+  return `days=${$("dashDays").value}&clientId=${encodeURIComponent(clientId)}&tzOffset=${-new Date().getTimezoneOffset()}`;
+}
+function callQuery() {
+  const q = $("callQ").value.trim();
+  return `${dashQuery()}&filter=${$("callFilter").value}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+}
+async function loadCallPage() {
+  try {
+    callPageData = await api(`/v1/analytics/calls?${callQuery()}&page=${callPage}&limit=50`);
+    if (callPage > callPageData.pages) { callPage = callPageData.pages; return loadCallPage(); }
+    renderCallPage();
+  } catch (error) {
+    $("dashCalls").innerHTML = `<tr><td colspan="6" class="muted">${esc(error.message)}</td></tr>`;
+  }
+}
+function callResult(c) {
+  return c.missed ? `<span class="tag bad">Missed</span>`
+    : c.answeredAt ? `<span class="tag live">${c.endedAt ? "Answered" : "On call"}</span>`
+    : `<span class="tag">${esc(STATE_TEXT[c.state] || c.state)}</span>`;
+}
+function renderCallPage() {
+  const d = callPageData;
+  $("dashCallCount").textContent = `${d.total} call${d.total === 1 ? "" : "s"}`;
+  $("callPageInfo").textContent = d.total ? `Page ${d.page} of ${d.pages} · ${(d.page - 1) * d.limit + 1}–${Math.min(d.page * d.limit, d.total)} of ${d.total}` : "";
+  $("callPrev").disabled = d.page <= 1;
+  $("callNext").disabled = d.page >= d.pages;
+  $("dashCalls").innerHTML = d.calls.length ? d.calls.map((c) => `<tr class="click" data-call="${esc(c.id)}">
       <td style="white-space:nowrap">${esc(new Date(c.createdAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</td>
-      <td>${esc(c.remoteNumber)}${c.direction === "incoming" ? "" : ' <span class="muted small">out</span>'}</td>
-      <td>${esc(c.clientName || "—")}</td>
-      <td>${result}</td>
+      <td>${esc(c.callerName ? `${c.callerName} · ` : "")}${esc(c.remoteNumber)}${c.direction === "incoming" ? "" : ' <span class="muted small">out</span>'}</td>
+      <td>${callResult(c)}</td>
       <td class="num">${c.seconds ? fmtDuration(c.seconds) : "—"}</td>
-      <td>${c.ai ? `<span class="tag live">AI</span>` : ""}${c.booking ? `<span class="tag live">Link sent</span>` : ""}${c.message ? `<span class="tag">Message</span>` : ""}</td></tr>`;
-  }).join("") : `<tr><td colspan="6" class="muted">No calls in this period.</td></tr>`;
-  $("dashCalls").querySelectorAll("[data-call]").forEach((tr) => tr.onclick = () => {
-    selectedId = tr.dataset.call;
-    location.hash = "#/playground";
-  });
+      <td>${c.ai ? `<span class="tag live">AI</span>` : ""}${c.booking ? `<span class="tag live">Link sent</span>` : ""}${c.message ? `<span class="tag">Message</span>` : ""}</td>
+      <td>${topicTags(c.topics)}</td></tr>`).join("")
+    : `<tr><td colspan="6" class="muted">No calls match.</td></tr>`;
+  $("dashCalls").querySelectorAll("[data-call]").forEach((tr) => tr.onclick = () => openCallModal(d.calls.find((c) => c.id === tr.dataset.call)));
+}
+let callSearchTimer;
+$("callQ").oninput = () => { clearTimeout(callSearchTimer); callSearchTimer = setTimeout(() => { callPage = 1; loadCallPage(); }, 300); };
+$("callFilter").onchange = () => { callPage = 1; loadCallPage(); };
+$("callPrev").onclick = () => { callPage = Math.max(1, callPage - 1); loadCallPage(); };
+$("callNext").onclick = () => { callPage += 1; loadCallPage(); };
+
+/** One call with its transcript, the message for staff and a link to the patient's history. */
+async function openCallModal(c) {
+  if (!c) return;
+  let transcript = [];
+  try { transcript = (await api(`/v1/calls/${encodeURIComponent(c.id)}/transcript`)).transcript || []; } catch {}
+  const key = (c.remoteNumber || "").replace(/\D/g, "").slice(-10);
+  modal(`${c.direction === "incoming" ? "Call from" : "Call to"} ${c.callerName || c.remoteNumber}`, `
+    <dl class="kv"><dt>Time</dt><dd>${esc(new Date(c.createdAt).toLocaleString())}</dd><dt>Number</dt><dd>${esc(c.remoteNumber)}</dd>
+      <dt>Result</dt><dd>${callResult(c)}</dd><dt>Length</dt><dd>${c.seconds ? fmtDuration(c.seconds) : "—"}</dd>
+      ${c.reason ? `<dt>Message for staff</dt><dd>${esc(c.reason)}${c.urgency === "high" ? ' <span class="tag bad">Urgent</span>' : ""}${c.callbackNumber ? `<br><span class="muted small">Call back on ${esc(c.callbackNumber)}</span>` : ""}</dd>` : ""}
+      <dt>Booking link</dt><dd>${c.booking ? "Sent on WhatsApp" : "Not sent"}</dd>
+      ${c.topics?.length ? `<dt>Topics</dt><dd>${topicTags(c.topics) || "Other"}</dd>` : ""}</dl>
+    ${transcript.length ? `<div class="transcript" style="max-height:50vh">${transcript.map((t) => `<div class="turn ${t.role}"><span class="who">${t.role === "agent" ? "AI" : "Patient"}</span>${esc(t.text)}</div>`).join("")}</div>` : `<p class="muted small">No transcript (the AI did not talk on this call).</p>`}`,
+    [...(key.length === 10 ? [{ label: "Patient history", onClick: () => { closeModal(); location.hash = `#/patient?key=${key}`; } }] : []), { label: "Close", primary: true, onClick: closeModal }]);
+}
+
+// ---- Patients ----
+let ptOffset = 0;
+const PT_LIMIT = 50;
+async function loadPatients() {
+  const q = $("ptQ").value.trim();
+  try {
+    const r = await api(`/v1/patients?limit=${PT_LIMIT}&offset=${ptOffset}&filter=${$("ptFilter").value}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+    const kpi = (k, v, d) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+    $("ptKpis").innerHTML = [
+      kpi("Patients", r.everyone, "Everyone who called or wrote"),
+      kpi("Called", r.withCalls, `${pct(r.withCalls, r.everyone)}% of patients`),
+      kpi("Wrote on WhatsApp", r.withChats, `${pct(r.withChats, r.everyone)}% of patients`),
+      kpi("Both", r.both, "Called and wrote"),
+    ].join("");
+    $("ptRows").innerHTML = r.patients.length ? r.patients.map((p) => `<tr class="click" data-key="${esc(p.key)}">
+        <td><b>${esc(p.name || "Unknown")}</b>${p.needsStaff ? ' <span class="tag bad">Waiting</span>' : ""}${p.tags ? `<br><span class="muted small">${esc(p.tags)}</span>` : ""}</td>
+        <td style="white-space:nowrap">${esc(p.number)}</td>
+        <td class="num">${p.calls}</td><td class="num">${p.missedCalls || ""}</td>
+        <td class="num">${p.messagesIn + p.messagesOut || ""}</td>
+        <td>${topicTags(p.topics)}</td>
+        <td style="white-space:nowrap">${esc(timeAgo(p.lastSeen))}</td></tr>`).join("")
+      : `<tr><td colspan="7" class="muted">${r.everyone ? "No patients match." : "No calls or WhatsApp chats yet."}</td></tr>`;
+    $("ptRows").querySelectorAll("[data-key]").forEach((tr) => tr.onclick = () => { location.hash = `#/patient?key=${encodeURIComponent(tr.dataset.key)}`; });
+    $("ptPageInfo").textContent = r.total ? `${ptOffset + 1}–${Math.min(ptOffset + PT_LIMIT, r.total)} of ${r.total}` : "";
+    $("ptPrev").disabled = ptOffset <= 0;
+    $("ptNext").disabled = ptOffset + PT_LIMIT >= r.total;
+  } catch (error) {
+    $("ptRows").innerHTML = `<tr><td colspan="7" class="muted">${esc(error.message)}</td></tr>`;
+  }
+}
+let ptSearchTimer;
+$("ptQ").oninput = () => { clearTimeout(ptSearchTimer); ptSearchTimer = setTimeout(() => { ptOffset = 0; loadPatients(); }, 300); };
+$("ptFilter").onchange = () => { ptOffset = 0; loadPatients(); };
+$("ptPrev").onclick = () => { ptOffset = Math.max(0, ptOffset - PT_LIMIT); loadPatients(); };
+$("ptNext").onclick = () => { ptOffset += PT_LIMIT; loadPatients(); };
+
+const WA_FROM = { ai: "AI", staff: "Staff", phone: "Clinic phone", fallback: "Busy message", api: "API" };
+async function loadPatient() {
+  const key = new URLSearchParams(location.hash.split("?")[1] || "").get("key") || "";
+  $("pdTimeline").innerHTML = `<li class="muted small">Loading…</li>`;
+  let d;
+  try { d = await api(`/v1/patients/${encodeURIComponent(key)}`); }
+  catch (error) { $("pdName").textContent = "Patient"; $("pdSub").textContent = error.message; $("pdTimeline").innerHTML = ""; $("pdKpis").innerHTML = ""; $("pdDetails").innerHTML = ""; return; }
+  const p = d.patient;
+  $("pdName").textContent = p.name || p.number;
+  $("crumb").textContent = p.name || p.number;
+  $("pdSub").textContent = `${d.numbers.join(" · ")} · first contact ${new Date(p.firstSeen).toLocaleDateString()}`;
+  const chat = d.chats[0];
+  $("pdWa").hidden = !chat;
+  $("pdWa").onclick = (e) => { e.preventDefault(); if (!chat) return; waTab = "inbox"; location.hash = "#/whatsapp"; setTimeout(() => openWaChat(chat.id), 300); };
+  const kpi = (k, v, dd) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${dd}</div></div>`;
+  $("pdKpis").innerHTML = [
+    kpi("Calls", p.calls, `${p.missedCalls} missed · ${p.aiCalls} with AI`),
+    kpi("WhatsApp messages", p.messagesIn + p.messagesOut, `${p.messagesIn} from patient · ${p.messagesOut} replies`),
+    kpi("Booking links", d.bookingLinks, "Sent after calls"),
+    kpi("Last contact", esc(timeAgo(p.lastSeen)), esc(new Date(p.lastSeen).toLocaleString())),
+  ].join("");
+  $("pdDetails").innerHTML = `<dl class="kv">
+      <dt>Topics</dt><dd>${topicTags(p.topics) || '<span class="muted">None yet</span>'}</dd>
+      ${d.chats.map((c) => `<dt>WhatsApp</dt><dd>${esc(c.name || c.phone || "")} · ${c.status}${c.needsStaff ? ' <span class="tag bad">Waiting for staff</span>' : ""}${c.tags ? `<br><span class="muted small">Tags: ${esc(c.tags)}</span>` : ""}${c.notes ? `<br><span class="muted small">Notes: ${esc(c.notes)}</span>` : ""}</dd>`).join("")}
+    </dl>`;
+  $("pdCount").textContent = `${d.timeline.length} item${d.timeline.length === 1 ? "" : "s"}`;
+  let lastDay = "";
+  $("pdTimeline").innerHTML = d.timeline.length ? d.timeline.map((t) => {
+    const at = new Date(t.at);
+    const day = at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    const head = day !== lastDay ? `<li class="day">${esc(day)}</li>` : "";
+    lastDay = day;
+    const time = esc(at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    if (t.type === "call") {
+      const result = t.missed ? `<span class="tag bad">Missed</span>` : t.answered ? `<span class="tag live">Answered</span>` : `<span class="tag">${esc(STATE_TEXT[t.state] || t.state)}</span>`;
+      return `${head}<li class="item call ${t.missed ? "missed" : ""}"><div class="meta"><b>${t.direction === "incoming" ? "Incoming call" : "Outgoing call"}</b>${time}${result}${t.seconds ? `<span>${fmtDuration(t.seconds)}</span>` : ""}${t.transcript.length ? '<span class="tag live">AI</span>' : ""}${t.booking ? '<span class="tag live">Link sent</span>' : ""}${topicTags(t.topics)}</div>
+        ${t.message?.reason ? `<div class="body"><b>Message for staff:</b> ${esc(t.message.reason)}${t.message.urgency === "high" ? ' <span class="tag bad">Urgent</span>' : ""}</div>` : ""}
+        ${t.transcript.length ? `<details><summary>Transcript (${t.transcript.length} lines)</summary><div class="transcript">${t.transcript.map((l) => `<div class="turn ${l.role}"><span class="who">${l.role === "agent" ? "AI" : "Patient"}</span>${esc(l.text)}</div>`).join("")}</div></details>` : ""}</li>`;
+    }
+    const who = t.direction === "in" ? "Patient" : WA_FROM[t.source] || t.source;
+    return `${head}<li class="item ${t.direction === "in" ? "wa-in" : "wa-out"}"><div class="meta"><b>WhatsApp · ${esc(who)}</b>${time}${t.sentBy ? `<span>${esc(t.sentBy)}</span>` : ""}${t.status === "failed" ? '<span class="tag bad">Not delivered</span>' : ""}</div><div class="body">${esc(t.body)}</div></li>`;
+  }).join("") : `<li class="muted small">Nothing yet.</li>`;
 }
 
 function shortDay(day, days) {
@@ -2121,20 +2400,17 @@ function weekly(days) {
   return out;
 }
 
-$("dashCsv").onclick = () => {
-  if (!dash) return;
-  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [["Time", "Direction", "Number", "Client", "Phone", "State", "Answered", "Missed", "Seconds", "AI", "Booking link sent", "Message taken"]];
-  for (const c of dash.calls) {
-    rows.push([c.createdAt, c.direction, c.remoteNumber, c.clientName || "", c.deviceId, c.state, c.answeredAt ? "yes" : "no", c.missed ? "yes" : "no", c.seconds ?? "", c.ai ? "yes" : "no", c.booking ? "yes" : "no", c.message ? "yes" : "no"]);
-  }
-  const blob = new Blob([rows.map((r) => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
+// Downloads come from the server, so they hold every call and message of the period.
+function download(url) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `calls-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.href = url;
+  a.rel = "noopener";
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
-};
+  a.remove();
+}
+$("dashCsv").onclick = () => download(`/v1/export/calls.csv?${callQuery()}`);
+$("dashWaCsv").onclick = () => download(`/v1/export/whatsapp.csv?${dashQuery()}`);
 
 // ============================================================================================
 //  SaaS: admin (customers, plans, billing) and customer (overview, business, phones, plan)
@@ -3141,7 +3417,7 @@ function esc(value) {
 // ============================================================================================
 
 const PAGE_TITLES = {
-  dashboard: "Dashboard", playground: "Live calls", overview: "Overview", whatsapp: "WhatsApp", business: "My business",
+  dashboard: "Dashboard", patients: "Patients", patient: "Patient", playground: "Live calls", overview: "Overview", whatsapp: "WhatsApp", business: "My business",
   phones: "Phones", customers: "Customers", plans: "Plans", billing: "Billing", clients: "Clients", connection: "Phones",
   ai: "AI providers", myai: "AI providers", customer: "Customer", home: "Developers", settings: "Settings", docs: "Docs", plan: "Plan & billing", account: "Account",
 };
