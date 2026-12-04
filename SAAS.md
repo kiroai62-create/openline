@@ -1,3 +1,6 @@
+> **Band hai.** Ye server ab sirf 32 Teeth Hospital ke liye chalta hai (dekhein
+> [BOT_HOSTING.md](BOT_HOSTING.md)). SaaS wapas chahiye to `.env` mein `SAAS_MODE=true` daalein.
+
 # SaaS guide: ek server, kai paying customers
 
 Is model mein ek central server pe aap (admin) sab customers chalate hain. Har customer ka apna

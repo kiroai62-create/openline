@@ -1237,6 +1237,15 @@ function applyRole() {
   // The Clients page is only for admins on a multi-client (non-SaaS) server.
   const clientsLink = document.querySelector('.nav a[data-route="clients"]');
   if (clientsLink) clientsLink.hidden = userRole !== "admin" || !server.multiClient;
+  // One business per server (no SaaS): no customers, plans or billing to manage.
+  if (server.saas === false) {
+    for (const r of ["customers", "plans", "billing"]) {
+      const link = document.querySelector(`.nav a[data-route="${r}"]`);
+      if (link) link.hidden = true;
+    }
+    const group = [...document.querySelectorAll(".nav .nav-group")].find((g) => g.textContent.trim() === "Business");
+    if (group) group.hidden = !server.multiClient;
+  }
 }
 
 $("signOut").onclick = async () => {
@@ -1277,6 +1286,7 @@ function onRoute() {
   // Keep customers out of admin pages and vice versa.
   if (userRole === "customer" && !CUSTOMER_ROUTES.includes(route)) route = "overview";
   if (userRole === "admin" && CUSTOMER_ROUTES.includes(route) && !SHARED_ROUTES.includes(route)) route = "dashboard";
+  if (server.saas === false && ["customers", "customer", "plans", "billing"].includes(route)) route = "dashboard";
   if (route === "docs" && server.docsUrl) {
     window.open(server.docsUrl, "_blank", "noopener");
     history.replaceState(null, "", "#/");

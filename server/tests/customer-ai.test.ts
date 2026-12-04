@@ -39,7 +39,7 @@ async function setup() {
     sockets.push(s);
     return s;
   };
-  const gateway = createGatewayServer({ apiKey: API_KEY, whatsappSocketFactory: factory, whatsappDelayScale: 0 });
+  const gateway = createGatewayServer({ apiKey: API_KEY, saas: true, whatsappSocketFactory: factory, whatsappDelayScale: 0 });
   const http = gateway.httpServer;
   const created = await request(http).post("/v1/customers").set(root).send({ businessName: "Care Clinic", email: "care@example.com", password: "care-password", lifetime: true });
   expect(created.status).toBe(201);
@@ -133,7 +133,7 @@ describe("customer's own AI providers", () => {
 
 describe("admin: customer 360", () => {
   it("views the console as a customer and returns to the admin session without signing in again", async () => {
-    const gateway = createGatewayServer({ apiKey: API_KEY });
+    const gateway = createGatewayServer({ apiKey: API_KEY, saas: true });
     const http = gateway.httpServer;
     const admin = request.agent(http);
     await admin.post("/v1/auth/setup").send({ email: "admin@vaaniflow.in", password: "admin-password" }).expect(200);

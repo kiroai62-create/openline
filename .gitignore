@@ -23,8 +23,9 @@ Thumbs.db
 !.env.example
 
 
-# Server runtime data (paired devices, messages)
+# Server runtime data (paired devices, messages, WhatsApp login, API key)
 server/data/
+/data/
 
 # Docker deployment secrets
 deploy/docker/.env

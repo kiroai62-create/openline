@@ -17,6 +17,7 @@ import { FallbackAudio } from "./ai/fallback-audio.js";
 import { SaasStore } from "./saas.js";
 import { Billing } from "./billing.js";
 import { HttpWebhookDispatcher, type WebhookDispatcher } from "./webhooks.js";
+import { seedClinic, type ClinicProfile } from "./clinic.js";
 import { WhatsAppStore } from "./whatsapp/store.js";
 import { WhatsAppManager, type WaSocketFactory } from "./whatsapp/manager.js";
 
@@ -40,6 +41,13 @@ export interface GatewayServerOptions {
   razorpayApiBase?: string;
   /** One deployment serves several businesses (Clients page). Default: one deployment per client. */
   multiClient?: boolean;
+  /**
+   * Central SaaS (customers, plans, Razorpay billing, licences). Off by default: one deployment
+   * answers for one business.
+   */
+  saas?: boolean;
+  /** The business this deployment answers for: seeds the receptionist and WhatsApp on first start. */
+  clinic?: ClinicProfile;
   /** This deployment's client: seeds the receptionist on first start. */
   clientName?: string;
   bookingUrl?: string;
@@ -97,8 +105,9 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
   };
   const streams = new StreamManager({ state, deviceChannel: deviceHub, config, apiKey: options.apiKey, mediaUrl });
   const clients = new ClientStore(db);
+  const saasOn = options.saas ?? false;
   const saas = new SaasStore(db);
-  if (options.dataDir) saas.seedPlans();
+  if (options.dataDir && saasOn) saas.seedPlans();
   const billing = new Billing(saas, config, {
     keyId: options.razorpayKeyId,
     keySecret: options.razorpayKeySecret,
@@ -106,6 +115,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     apiBase: options.razorpayApiBase ?? "https://api.razorpay.com",
   });
   const router = new AiRouter(settings, config);
+  if (options.clinic) seedClinic(settings, config, options.clinic);
   // First start of a per-client deployment: the receptionist answers for CLIENT_NAME.
   if (options.clientName && !settings.get("agent")) {
     settings.set("agent", {
@@ -124,7 +134,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     setInterval(() => void fallback.refresh(), 6 * 60 * 60_000).unref();
   }
   const entitledClient = (clientId: string | undefined) => {
-    if (!clientId) return { ok: true };
+    if (!clientId || !saasOn) return { ok: true };
     const customer = saas.customerByClient(clientId);
     if (!customer) return { ok: true };
     const ent = saas.entitlement(customer);
@@ -139,7 +149,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     socketFactory: options.whatsappSocketFactory,
     delayScale: options.whatsappDelayScale,
     entitled: (scope) => {
-      if (scope === "default") return { ok: true };
+      if (scope === "default" || !saasOn) return { ok: true };
       const customer = saas.customerByClient(scope);
       if (!customer) return { ok: true };
       const ent = saas.entitlement(customer);
@@ -205,7 +215,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
     // Central SaaS: bill a connected call's minutes to its customer, once, when it ends.
     const latest = state.getCall(call.id) ?? call;
     const ended = latest.state === "ended" || latest.state === "rejected" || latest.state === "failed";
-    if (ended && latest.answeredAt && latest.endedAt) {
+    if (saasOn && ended && latest.answeredAt && latest.endedAt) {
       const client = clients.forDevice(latest.deviceId);
       const customer = client ? saas.customerByClient(client.id) : undefined;
       // Only calls the AI actually talked on count (staff-answered calls are free).
@@ -215,7 +225,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       }
     }
   };
-  const app = createApp({ auth, config, state, deviceChannel: deviceHub, events, media, agents, streams, clients, analytics: new Analytics(db), router, fallback, saas, billing, whatsapp, multiClient: options.multiClient || clients.list().length > 0 });
+  const app = createApp({ auth, config, state, deviceChannel: deviceHub, events, media, agents, streams, clients, analytics: new Analytics(db), router, fallback, saas: saasOn ? saas : undefined, billing: saasOn ? billing : undefined, whatsapp, multiClient: options.multiClient || clients.list().length > 0 });
   httpServer = createServer(app);
   deviceHub.attach(httpServer);
   media.attach(httpServer);

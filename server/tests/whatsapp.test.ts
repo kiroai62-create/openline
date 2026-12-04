@@ -178,7 +178,7 @@ describe("built-in WhatsApp automation", () => {
 
   it("keeps each customer inside their own WhatsApp", async () => {
     const wa = fakeWhatsApp();
-    const gateway = createGatewayServer({ apiKey: API_KEY, whatsappSocketFactory: wa.factory, whatsappDelayScale: 0 });
+    const gateway = createGatewayServer({ apiKey: API_KEY, saas: true, whatsappSocketFactory: wa.factory, whatsappDelayScale: 0 });
     const http = gateway.httpServer;
     const created = await request(http).post("/v1/customers").set(root).send({ businessName: "Care Clinic", email: "care@example.com", password: "care-password", lifetime: true });
     expect(created.status).toBe(201);

@@ -19,6 +19,11 @@ Real SIM calls answered by AI, WhatsApp chats answered by AI, one dashboard for 
 
 ---
 
+> **This deployment is for 32 Teeth Hospital only.** The SaaS (customers, plans, billing,
+> licences) is switched off, and the AI knows the clinic from the first start
+> ([`server/src/clinic.ts`](server/src/clinic.ts)). Deploying on Bot-Hosting.net:
+> [BOT_HOSTING.md](BOT_HOSTING.md).
+
 VaaniFlow is a self-hosted SaaS platform. An Android phone with the business SIM runs the VaaniFlow
 phone app; the server answers its calls with an AI voice agent, replies to the business's WhatsApp
 messages, sends booking links, and hands conversations to staff when needed.

@@ -104,7 +104,10 @@ export function createApp(deps: AppDependencies) {
   const landingPage = fileURLToPath(new URL("../public/index.html", import.meta.url));
   const assetsDir = fileURLToPath(new URL("../public/assets", import.meta.url));
   // dotfiles: "allow" — the install path itself may contain a hidden folder (e.g. ~/.apps/...).
-  app.get("/", (_request, response) => response.sendFile(landingPage, { dotfiles: "allow" }));
+  // Single-business deployment: there is nothing to sell, so the address opens the console.
+  app.get("/", (_request, response) =>
+    deps.saas ? response.sendFile(landingPage, { dotfiles: "allow" }) : response.redirect(302, "/console"),
+  );
   app.get(["/console", "/app", "/login"], (_request, response) => response.sendFile(consolePage, { dotfiles: "allow" }));
   app.use("/assets", express.static(assetsDir, { dotfiles: "allow", maxAge: "7d", index: false }));
 
@@ -186,7 +189,8 @@ export function createApp(deps: AppDependencies) {
 
   // The phone app checks its license here (no session; the key is the credential).
   app.post("/v1/license/activate", (request, response) => {
-    if (!deps.saas) return response.status(404).json(errorBody("NOT_FOUND", "licensing unavailable"));
+    // Single-business deployment: no licences; phones paired to this server may always call.
+    if (!deps.saas) return response.json({ valid: true, customerName: deps.config.get("brandName") ?? null, status: "active", lifetime: true, plan: null, expiresAt: null, reason: null, message: null });
     const parsed = licenseActivateSchema.safeParse(request.body);
     if (!parsed.success) return validationError(response, parsed.error.issues);
     const touched = deps.saas.touchLicense(parsed.data.key.trim().toUpperCase(), parsed.data.device);
@@ -773,6 +777,7 @@ export function createApp(deps: AppDependencies) {
       requestOrigin: `${request.protocol}://${request.host}`,
       brandName: deps.config.get("brandName") ?? null,
       multiClient: deps.multiClient ?? false,
+      saas: Boolean(deps.saas),
     });
   });
 
