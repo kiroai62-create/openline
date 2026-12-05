@@ -108,14 +108,68 @@ class CallAudioEngine(private val context: Context?) {
             }
         }
 
+        /** Set by the network thread; the playback thread empties the track (barge-in). */
+        @Volatile
+        private var clearRequested = false
+
+        /**
+         * Agent audio arrives in bursts with gaps (network jitter between the phone and the
+         * server, the AI generating speech). Played as it comes, every gap is a break in the
+         * voice. So each time the voice starts after a pause it is held back [PREBUFFER_MS]
+         * first, then played smoothly while the buffer absorbs the gaps. When the track runs
+         * dry (the AI stopped talking or a long gap), it buffers again.
+         */
         private fun playbackLoop() {
+            val pending = ArrayDeque<ByteArray>()
+            var pendingBytes = 0
+            var bufferingSince = 0L
+            var buffering = true
+            var framesWritten = 0L
+            fun write(chunk: ByteArray) {
+                track.write(chunk, 0, chunk.size)
+                framesWritten += chunk.size / 2
+            }
+            fun release() {
+                while (pending.isNotEmpty()) write(pending.removeFirst())
+                pendingBytes = 0
+                buffering = false
+            }
             while (running) {
+                if (clearRequested) {
+                    clearRequested = false
+                    playbackQueue.clear()
+                    pending.clear()
+                    pendingBytes = 0
+                    runCatching {
+                        track.pause()
+                        track.flush()
+                        track.play()
+                    }
+                    framesWritten = 0
+                    buffering = true
+                }
                 val chunk = try {
-                    playbackQueue.poll(100, TimeUnit.MILLISECONDS)
+                    playbackQueue.poll(10, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     return
-                } ?: continue
-                track.write(chunk, 0, chunk.size)
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (chunk != null) {
+                    if (!buffering) {
+                        write(chunk)
+                        continue
+                    }
+                    if (pending.isEmpty()) bufferingSince = now
+                    pending.addLast(chunk)
+                    pendingBytes += chunk.size
+                    if (pendingBytes >= PREBUFFER_BYTES || now - bufferingSince >= PREBUFFER_MAX_WAIT_MS) release()
+                } else if (buffering) {
+                    // A short phrase that never fills the buffer still plays.
+                    if (pending.isNotEmpty() && now - bufferingSince >= PREBUFFER_MAX_WAIT_MS) release()
+                } else {
+                    val queued = framesWritten - (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+                    if (queued < UNDERRUN_FRAMES) buffering = true
+                }
             }
         }
 
@@ -127,11 +181,7 @@ class CallAudioEngine(private val context: Context?) {
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (!MediaStream.isClearMessage(text)) return
             playbackQueue.clear()
-            runCatching {
-                track.pause()
-                track.flush()
-                track.play()
-            }
+            clearRequested = true
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -190,7 +240,7 @@ class CallAudioEngine(private val context: Context?) {
                         .build(),
                 )
                 .setAudioFormat(pcmFormat(AudioFormat.CHANNEL_OUT_MONO))
-                .setBufferSizeInBytes(maxOf(minBuf, MediaStream.FRAME_BYTES * 4))
+                .setBufferSizeInBytes(maxOf(minBuf, MediaStream.SAMPLE_RATE * 2 / 2)) // 500 ms
                 .setTransferMode(AudioTrack.MODE_STREAM)
             if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 builder.setContext(context)
@@ -207,6 +257,13 @@ class CallAudioEngine(private val context: Context?) {
 
     private companion object {
         const val TAG = "CallAudioEngine"
+        /** Voice held back before playing after a pause: absorbs network gaps up to this long. */
+        const val PREBUFFER_MS = 240
+        const val PREBUFFER_BYTES = MediaStream.SAMPLE_RATE * 2 * PREBUFFER_MS / 1000
+        /** Don't hold a short phrase longer than this. */
+        const val PREBUFFER_MAX_WAIT_MS = 320L
+        /** Less than 20 ms left in the track: it is about to run dry. */
+        const val UNDERRUN_FRAMES = MediaStream.SAMPLE_RATE / 50
 
         fun pcmFormat(channelMask: Int): AudioFormat = AudioFormat.Builder()
             .setSampleRate(MediaStream.SAMPLE_RATE)

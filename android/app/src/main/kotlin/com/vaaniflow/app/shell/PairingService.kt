@@ -64,7 +64,14 @@ class PairingService : Service() {
             val message = try {
                 ShellLauncher.pair(this, port, code)
                 notify(status("Paired. Starting call-audio service…"))
-                when (val result = ShellLauncher.ensureRunning(this, waitMs = 90_000)) {
+                var result = ShellLauncher.ensureRunning(this, waitMs = 90_000)
+                if (result is ShellLauncher.Result.Failed) {
+                    // Right after pairing some phones (Oppo) are still restarting adbd: try again.
+                    notify(status("Paired. Call audio is still starting, please wait…"))
+                    Thread.sleep(10_000)
+                    result = ShellLauncher.ensureRunning(this, waitMs = 90_000)
+                }
+                when (result) {
                     ShellLauncher.Result.Running -> "Call audio ready. You can close Settings."
                     ShellLauncher.Result.PairingRequired -> "Pairing was not accepted. Try again."
                     ShellLauncher.Result.NeedsWifi -> "Paired. Connect to a Wi-Fi network to start call audio."
