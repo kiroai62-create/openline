@@ -35,6 +35,9 @@ object ShellLauncher {
     private const val LOOPBACK_TIMEOUT_MS = 4_000L
     /** mDNS finding Wireless debugging is slow on some phones: a few tries before giving up. */
     private const val CONNECT_ATTEMPTS = 3
+    /** Longest one start attempt may take, on Wi-Fi and in the no-Wi-Fi mode (local hotspot). */
+    private const val ONLINE_LIMIT_MS = 75_000L
+    private const val OFFLINE_LIMIT_MS = 170_000L
 
     sealed interface Result {
         data object Running : Result
@@ -48,6 +51,7 @@ object ShellLauncher {
 
     /** One-time pairing with the 6-digit code from "Pair device with pairing code". */
     fun pair(context: Context, port: Int, code: String) {
+        cancel(context) // a stuck or long start must not block the start after pairing
         prepare()
         check(GatewayAdbManager.get(context).pair("127.0.0.1", port, code.trim())) { "pairing rejected" }
         prefs(context).edit().putBoolean(KEY_PAIRED, true).apply()
@@ -81,30 +85,90 @@ object ShellLauncher {
     /** Short reason why call audio is down, or null. */
     fun lastReason(): String? = (lastResult as? Result.Failed)?.reason
 
+    /** One start at a time (concurrent launches would kill each other's server and race for the port). */
+    private val lock = java.util.concurrent.locks.ReentrantLock()
+
+    /** A start is in progress; the app shows "Starting…" with [currentStep] instead of waiting. */
+    val isStarting: Boolean get() = lock.isLocked
+
+    /** The step the current (or last) start is at, for the app. */
+    fun currentStep(): String? = synchronized(log) { log.lastOrNull() }?.substringAfter(' ')
+
+    /** Bumped by [cancel]: a start that was cancelled stops at its next step. */
+    @Volatile
+    private var generation = 0
+
+    /**
+     * Stops a start that is in progress (it may be stuck on a dead adb connection or in the
+     * two-minute no-Wi-Fi attempt), so a new one can begin at once, e.g. right after pairing.
+     */
+    fun cancel(context: Context) {
+        generation++
+        runCatching { GatewayAdbManager.get(context).disconnect() }
+    }
+
     /**
      * Ensures the shell server is running (re-enabling Wireless debugging if allowed).
      * [tryOffline]: without Wi-Fi, spend up to two minutes starting Wireless debugging anyway
      * (after a reboot, or when the owner opens the app). Calls in progress don't wait for that.
-     * Serialized: concurrent launches would kill each other's server (`pkill`) and race for the port.
+     *
+     * Never blocks for long: when the helper already runs it returns at once, when another start
+     * is in progress it waits at most [waitMs] and then reports that, and each attempt is cut off
+     * after a time limit (a stuck adb read used to keep the app on "Checking…" forever).
      */
-    @Synchronized
-    fun ensureRunning(context: Context, tryOffline: Boolean = false): Result {
-        synchronized(log) { log.clear() }
-        var result = launch(context, tryOffline)
-        // A failure right after setup is often adbd restarting (USB debugging just switched on):
-        // one more try a few seconds later, on the new adbd.
-        if (result is Result.Failed) {
-            step("retrying in 4 s after: ${result.reason}")
-            Thread.sleep(4_000)
-            result = launch(context, tryOffline)
+    fun ensureRunning(context: Context, tryOffline: Boolean = false, waitMs: Long = 2_000): Result {
+        if (ShellClient(context).isRunning()) {
+            lastKnownRunning = true
+            lastResult = Result.Running
+            return Result.Running
         }
-        if (result != Result.Running || log.isNotEmpty()) lastLog = synchronized(log) { log.toList() }
-        return result.also { result ->
+        if (!lock.tryLock(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            return Result.Failed("a start is already in progress (${currentStep() ?: "starting"})")
+        }
+        try {
+            synchronized(log) { log.clear() }
+            val gen = generation
+            var result = timed(context, tryOffline, gen)
+            // A failure right after setup is often adbd restarting (USB debugging just switched on):
+            // one more try a few seconds later, on the new adbd.
+            if (result is Result.Failed && gen == generation) {
+                step("retrying in 4 s after: ${result.reason}")
+                Thread.sleep(4_000)
+                result = timed(context, tryOffline, gen)
+            }
+            lastLog = synchronized(log) { log.toList() }
             if (result != Result.Running) Log.w(TAG, "shell server not running: $result")
             lastKnownRunning = result == Result.Running
             // "Needs Wi-Fi" from a quick check is expected while a fuller attempt may follow.
             if (result != Result.NeedsWifi || tryOffline || lastResult == null) lastResult = result
+            return result
+        } finally {
+            lock.unlock()
             com.vaaniflow.app.health.HealthMonitor.checkSoon(context)
+        }
+    }
+
+    /** One attempt with a time limit; on timeout the adb connection is closed so it can't hang. */
+    private fun timed(context: Context, tryOffline: Boolean, gen: Int): Result {
+        val limitMs = if (tryOffline && !wifiConnected(context)) OFFLINE_LIMIT_MS else ONLINE_LIMIT_MS
+        val task = java.util.concurrent.FutureTask<Result>(java.util.concurrent.Callable { launch(context, tryOffline) })
+        Thread(task, "shell-launch").apply { isDaemon = true }.start()
+        val deadline = System.currentTimeMillis() + limitMs
+        while (true) {
+            try {
+                return task.get(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                val cancelled = gen != generation
+                if (cancelled || System.currentTimeMillis() > deadline) {
+                    val at = currentStep() ?: "connecting"
+                    step(if (cancelled) "cancelled" else "timed out after ${limitMs / 1000} s")
+                    runCatching { GatewayAdbManager.get(context).disconnect() } // unblocks stuck reads
+                    task.cancel(true)
+                    return Result.Failed(if (cancelled) "cancelled" else "timed out at: $at")
+                }
+            } catch (e: java.util.concurrent.ExecutionException) {
+                return Result.Failed(e.cause?.message ?: e.toString())
+            }
         }
     }
 

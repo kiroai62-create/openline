@@ -64,7 +64,7 @@ class PairingService : Service() {
             val message = try {
                 ShellLauncher.pair(this, port, code)
                 notify(status("Paired. Starting call-audio service…"))
-                when (val result = ShellLauncher.ensureRunning(this)) {
+                when (val result = ShellLauncher.ensureRunning(this, waitMs = 90_000)) {
                     ShellLauncher.Result.Running -> "Call audio ready. You can close Settings."
                     ShellLauncher.Result.PairingRequired -> "Pairing was not accepted. Try again."
                     ShellLauncher.Result.NeedsWifi -> "Paired. Connect to a Wi-Fi network to start call audio."

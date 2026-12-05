@@ -52,7 +52,7 @@ object CallAudioBridge {
         worker.execute {
             val config = GatewayConfigStore(context).load()
             if (config.wsUrl.isBlank() || config.deviceToken.isBlank()) return@execute
-            val launch = ShellLauncher.ensureRunning(context)
+            val launch = ShellLauncher.ensureRunning(context, waitMs = 20_000)
             if (launch != ShellLauncher.Result.Running) {
                 Log.w(TAG, "call audio unavailable for $callId: $launch")
                 return@execute

@@ -95,6 +95,7 @@ class DialerActivity : ComponentActivity() {
     private lateinit var controller: CallCommandController
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    private val audioCheck = Executors.newSingleThreadExecutor()
 
     private var home by mutableStateOf(HomeState())
     private var dialNumber by mutableStateOf<String?>(null)
@@ -112,6 +113,11 @@ class DialerActivity : ComponentActivity() {
         override fun run() {
             refreshSetup()
             HealthMonitor.checkSoon(this@DialerActivity)
+            // A start running elsewhere (boot, health check, pairing) ends: show its result.
+            if (audioStatus != CallAudioBridge.Status.READY) audioCheck.execute {
+                val status = CallAudioBridge.status(this@DialerActivity)
+                runOnUiThread { if (status != audioStatus) { audioStatus = status; refreshSetup() } }
+            }
             handler.postDelayed(this, 3_000)
         }
     }
@@ -314,7 +320,7 @@ class DialerActivity : ComponentActivity() {
             else -> when (audioStatus) {
                 null -> Triple(false, "Checking…", null)
                 CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
-                CallAudioBridge.Status.STOPPED -> if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, ShellLauncher.lastReason()?.let { "Set up, but stopped: $it. Tap Start to try again." } ?: "Set up, but stopped. Tap Start.", "Start")
+                CallAudioBridge.Status.STOPPED -> if (ShellLauncher.isStarting) Triple(false, "Starting… ${ShellLauncher.currentStep() ?: ""}".trim(), null) else if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, ShellLauncher.lastReason()?.let { "Set up, but stopped: $it. Tap Start to try again." } ?: "Set up, but stopped. Tap Start.", "Start")
                 CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", "Set up")
             }
         }
@@ -388,10 +394,14 @@ class DialerActivity : ComponentActivity() {
 
     /** Opening the app also (re)starts a stopped audio server. It starts through Wireless debugging, which needs Wi-Fi. */
     private fun refreshAudioStatus() {
-        io.execute {
+        // The quick check goes first so the row never stays on "Checking…"; starting the helper
+        // runs on its own thread (it can take a minute) and must not hold up the app's other work.
+        audioCheck.execute {
             var status = CallAudioBridge.status(this)
+            runOnUiThread { audioStatus = status; refreshSetup() }
             var result: ShellLauncher.Result? = null
-            if (status == CallAudioBridge.Status.STOPPED) {
+            if (status == CallAudioBridge.Status.STOPPED && !ShellLauncher.isStarting) {
+                runOnUiThread(::refreshSetup)
                 result = ShellLauncher.ensureRunning(applicationContext)
                 status = CallAudioBridge.status(this)
             }
@@ -451,6 +461,7 @@ class DialerActivity : ComponentActivity() {
     }
 
     private fun restartAudio() {
+        if (ShellLauncher.isStarting) return toast("Already starting: ${ShellLauncher.currentStep() ?: "please wait"}")
         wifiPromptShown = false
         toast(if (!ShellLauncher.wifiConnected(this)) "Starting AI call audio without Wi-Fi. This can take up to 2 minutes." else "Starting AI call audio…")
         CallAudioBridge.restart(this) { result ->
