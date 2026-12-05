@@ -17,8 +17,8 @@ android {
         applicationId = "com.vaaniflow.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.4"
+        versionCode = 8
+        versionName = "1.1.5"
 
         val defaultWsUrl = providers.gradleProperty("GATEWAY_WS_URL")
             .orElse("ws://10.0.2.2:8787/v1/device-channel")
