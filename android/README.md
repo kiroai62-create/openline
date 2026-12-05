@@ -28,6 +28,12 @@ Result: after pairing on Wi-Fi once, call audio keeps working on mobile data unt
 reboot. After a reboot without Wi-Fi the app tries to start without it (up to 2 minutes); if the
 phone refuses, it asks to join any Wi-Fi (a hotspot without internet is enough) for a moment.
 
+Finding Wireless debugging: the port that worked last time, then mDNS, then (Oppo/Realme/OnePlus
+and other phones where mDNS is unreliable, often while mobile data is on next to Wi-Fi) a scan
+of 127.0.0.1's ephemeral ports with an adb handshake on each open one. On ColorOS, Developer
+options → **Disable permission monitoring** must be on for the app to grant itself the settings
+permission it needs to keep working without Wi-Fi; the app says so when it is missing.
+
 ## Personal calls vs AI calls
 
 For every incoming call `ai/AiSettings.kt` decides on the phone:

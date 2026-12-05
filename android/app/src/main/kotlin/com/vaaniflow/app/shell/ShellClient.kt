@@ -57,8 +57,8 @@ class ShellClient(context: Context) {
     private fun newToken(): String = ByteArray(24).also(SecureRandom()::nextBytes)
         .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 
-    private companion object {
+    companion object {
         const val DEFAULT_PORT = 47_811
-        const val KEY_TOKEN = "token"
+        private const val KEY_TOKEN = "token"
     }
 }

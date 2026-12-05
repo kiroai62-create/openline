@@ -444,7 +444,11 @@ class DialerActivity : ComponentActivity() {
         val text = "Reason: $reason\n\n$steps\n\nApp ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
         AlertDialog.Builder(this)
             .setTitle("AI call audio didn't start")
-            .setMessage(text + "\n\nTry: Developer options → turn Wireless debugging off and on, tap Start again. Still failing: tap Set up and pair again.")
+            .setMessage(
+                text + "\n\nTry: Developer options → turn Wireless debugging off and on, tap Start again." +
+                    (if (ShellLauncher.isColorOs()) " On Oppo, Realme and OnePlus also turn on \"Disable permission monitoring\" in Developer options." else "") +
+                    " Still failing: tap Set up and pair again.",
+            )
             .setPositiveButton("Copy details") { _, _ ->
                 getSystemService(android.content.ClipboardManager::class.java)
                     .setPrimaryClip(android.content.ClipData.newPlainText("VaaniFlow call audio", text))

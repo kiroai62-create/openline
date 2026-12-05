@@ -35,8 +35,13 @@ object ShellLauncher {
     private const val LOOPBACK_TIMEOUT_MS = 4_000L
     /** mDNS finding Wireless debugging is slow on some phones: a few tries before giving up. */
     private const val CONNECT_ATTEMPTS = 3
+    private const val MDNS_TIMEOUT_MS = 8_000L
+    private const val PROBE_TIMEOUT_MS = 3_000L
+    /** Linux's default ephemeral range, where adbd's Wireless debugging port comes from. */
+    private const val SCAN_FROM = 32_768
+    private const val SCAN_TO = 60_999
     /** Longest one start attempt may take, on Wi-Fi and in the no-Wi-Fi mode (local hotspot). */
-    private const val ONLINE_LIMIT_MS = 75_000L
+    private const val ONLINE_LIMIT_MS = 120_000L
     private const val OFFLINE_LIMIT_MS = 170_000L
 
     sealed interface Result {
@@ -184,7 +189,8 @@ object ShellLauncher {
                 step(if (wifiConnected(context)) "no adbd on 127.0.0.1:$TCP_PORT; using Wireless debugging (Wi-Fi connected)" else "no adbd on 127.0.0.1:$TCP_PORT and no Wi-Fi")
                 if (wifiConnected(context)) {
                     if (!connectWireless(context, adb)) {
-                        return Result.Failed("Wireless debugging not reachable. Open Developer options and check Wireless debugging is on.")
+                        return Result.Failed("Wireless debugging not reachable. In Developer options turn Wireless debugging off and on again" +
+                            (if (isColorOs()) ", and turn on \"Disable permission monitoring\"" else "") + ".")
                     }
                 } else if (!tryOffline || !OfflineWirelessDebugging.connect(context, adb)) {
                     return Result.NeedsWifi
@@ -268,30 +274,77 @@ object ShellLauncher {
 
     /** Wireless debugging over mDNS, with a few tries (it is slow to show up on some phones). */
     private fun connectWireless(context: Context, adb: GatewayAdbManager): Boolean {
+        var scanned = false
         repeat(CONNECT_ATTEMPTS) { attempt ->
             enableWirelessDebugging(context)
-            // Faster than mDNS where the phone lets apps read it.
-            val tlsPort = systemProperty("service.adb.tls.port")?.toIntOrNull()
-            if (tlsPort != null && tlsPort > 0) {
-                val direct = runCatching { adb.connect("127.0.0.1", tlsPort) }
-                    .onFailure { if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it }
-                    .getOrDefault(false)
-                if (direct && adb.isConnected) {
-                    step("connected to Wireless debugging on port $tlsPort")
-                    return true
-                }
-                runCatching { adb.disconnect() }
-            }
-            val ok = runCatching { adb.autoConnect(context, CONNECT_TIMEOUT_MS) }
+            // 1. The port that worked last time, and the one Android publishes (where apps may read it).
+            val known = listOfNotNull(
+                prefs(context).getInt(KEY_TLS_PORT, 0).takeIf { it > 0 },
+                systemProperty("service.adb.tls.port")?.toIntOrNull()?.takeIf { it > 0 },
+            ).distinct()
+            for (port in known) if (tryTlsPort(context, adb, port, "saved")) return true
+            // 2. mDNS, the normal way. Oppo/Realme/OnePlus (ColorOS) and some others don't answer it
+            //    reliably, especially while mobile data is on next to Wi-Fi.
+            val ok = runCatching { adb.autoConnect(context, MDNS_TIMEOUT_MS) }
                 .onFailure {
                     if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it
-                    step("Wireless debugging not found (try ${attempt + 1}): ${it.message}")
+                    step("mDNS didn't find Wireless debugging (try ${attempt + 1}): ${it.message}")
                 }
                 .getOrDefault(false)
-            if (ok && adb.isConnected) return true
+            if (ok && adb.isConnected) {
+                step("connected to Wireless debugging (mDNS)")
+                return true
+            }
             runCatching { adb.disconnect() }
+            // 3. Without mDNS: Wireless debugging also listens on 127.0.0.1, on a port from the
+            //    phone's ephemeral range. Find the open ports there and try each one.
+            if (!scanned) {
+                scanned = true
+                if (scanLoopback(context, adb)) return true
+            }
             Thread.sleep(1_500)
         }
+        return false
+    }
+
+    private fun tryTlsPort(context: Context, adb: GatewayAdbManager, port: Int, how: String): Boolean {
+        val ok = runCatching {
+            adb.setTimeout(PROBE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            adb.connect("127.0.0.1", port)
+        }.onFailure { if (it is io.github.muntashirakon.adb.AdbPairingRequiredException) throw it }
+            .getOrDefault(false)
+            .also { adb.setTimeout(CONNECT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        if (ok && adb.isConnected) {
+            prefs(context).edit().putInt(KEY_TLS_PORT, port).apply()
+            step("connected to Wireless debugging on port $port ($how)")
+            return true
+        }
+        runCatching { adb.disconnect() }
+        return false
+    }
+
+    /** Open TCP ports on 127.0.0.1 in the ephemeral range, then an adb handshake on each. */
+    private fun scanLoopback(context: Context, adb: GatewayAdbManager): Boolean {
+        val started = System.currentTimeMillis()
+        val open = java.util.concurrent.ConcurrentSkipListSet<Int>()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
+        try {
+            for (port in SCAN_FROM..SCAN_TO) {
+                pool.execute {
+                    runCatching {
+                        java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 250) }
+                        open += port
+                    }
+                }
+            }
+            pool.shutdown()
+            pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
+        }
+        val candidates = open.filter { it != ShellClient.DEFAULT_PORT }.take(20)
+        step("port scan: ${candidates.size} open port(s) in ${(System.currentTimeMillis() - started) / 1000} s ${candidates.take(8)}")
+        for (port in candidates) if (tryTlsPort(context, adb, port, "port scan")) return true
         return false
     }
 
@@ -360,6 +413,16 @@ object ShellLauncher {
             if (Build.VERSION.SDK_INT >= 33) "android.permission.NEARBY_WIFI_DEVICES" else Manifest.permission.ACCESS_FINE_LOCATION,
         )
         for (p in runtime) runCatching { shell(adb, "pm grant $pkg $p") }
+        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
+            step(
+                "phone refused the settings permission" + when {
+                    isColorOs() -> ": turn on Developer options → Disable permission monitoring, then tap Start"
+                    Build.MANUFACTURER.equals("xiaomi", true) || Build.MANUFACTURER.equals("redmi", true) || Build.MANUFACTURER.equals("poco", true) ->
+                        ": turn on Developer options → USB debugging (Security settings), then tap Start"
+                    else -> ""
+                },
+            )
+        } else step("permissions granted")
         // Telecom binds our non-UI InCallService next to the phone's own dialer (Android 12+).
         runCatching { shell(adb, "appops set $pkg MANAGE_ONGOING_CALLS allow") }
         // Older VaaniFlow versions made themselves the default phone app: give it back.
@@ -414,6 +477,9 @@ object ShellLauncher {
         return output.toString()
     }
 
+    /** Oppo, Realme and OnePlus (ColorOS / RealmeUI / OxygenOS 12+). */
+    fun isColorOs(): Boolean = Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")
+
     private fun systemProperty(name: String): String? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
     }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -427,6 +493,7 @@ object ShellLauncher {
         context.applicationContext.getSharedPreferences("shell_server", Context.MODE_PRIVATE)
 
     private const val KEY_PAIRED = "paired"
+    private const val KEY_TLS_PORT = "tls_port"
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
     /** "Disable adb authorization timeout" in Developer options when 0. */
     private const val ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"
