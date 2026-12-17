@@ -41,9 +41,23 @@ jobs:
           case "$APP_NAME" in *[!A-Za-z0-9\ ]*) echo "Use letters, digits and spaces only"; exit 1;; esac
           sed -i "s|<string name=\"app_name\">.*</string>|<string name=\"app_name\">$APP_NAME</string>|" app/src/main/res/values/strings.xml
           grep app_name app/src/main/res/values/strings.xml
-      - name: Build
-        run: chmod +x gradlew && ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest :app:assembleDebug
+      # Robolectric downloads an Android image the first time the screenshot tests run; a failed
+      # download used to fail the whole build. Keep it between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
+      - name: Build APK
+        run: chmod +x gradlew && ./gradlew --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ format('vaaniflow-{0}', (inputs.client != '' && inputs.client) || 'app') }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      # Tests after the APK is saved, retried once when a download blip breaks them.
+      - name: Tests
+        run: |
+          ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest && exit 0
+          echo "Tests failed, retrying once in 20 s (often a Robolectric download error)"
+          sleep 20
+          ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest
