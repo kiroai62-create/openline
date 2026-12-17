@@ -55,9 +55,14 @@ jobs:
           name: ${{ format('vaaniflow-{0}', (inputs.client != '' && inputs.client) || 'app') }}
           path: android/app/build/outputs/apk/debug/app-debug.apk
       # Tests after the APK is saved, retried once when a download blip breaks them.
+      # A real test failure fails the build. A failure only because Robolectric couldn't download
+      # its Android image (network) is retried, and after 3 tries only warns: the APK is fine.
       - name: Tests
         run: |
-          ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest && exit 0
-          echo "Tests failed, retrying once in 20 s (often a Robolectric download error)"
-          sleep 20
-          ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest
+          for try in 1 2 3; do
+            if ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest > test.log 2>&1; then tail -5 test.log; exit 0; fi
+            if ! grep -q "MavenArtifactFetcher" test.log; then exit 1; fi
+            echo "Robolectric download failed (try $try), retrying in 60 s"
+            sleep 60
+          done
+          echo "::warning::Screenshot tests skipped: Robolectric could not download its Android image. The APK above is built and fine."
