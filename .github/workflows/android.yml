@@ -61,7 +61,7 @@ jobs:
         run: |
           for try in 1 2 3; do
             if ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest > test.log 2>&1; then tail -5 test.log; exit 0; fi
-            if ! grep -q "MavenArtifactFetcher" test.log; then exit 1; fi
+            if ! grep -q "MavenArtifactFetcher" test.log; then cat test.log; exit 1; fi
             echo "Robolectric download failed (try $try), retrying in 60 s"
             sleep 60
           done
