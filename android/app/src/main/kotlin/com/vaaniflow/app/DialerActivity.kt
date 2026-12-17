@@ -606,14 +606,96 @@ class DialerActivity : ComponentActivity() {
             .onFailure { toast("Open phone Settings, then search for \"Wireless debugging\"") }
     }
 
+    /** Connect to the dashboard: scan its QR, or type the server address and code shown under it. */
     private fun scanPairingQr() {
+        AlertDialog.Builder(this)
+            .setTitle("Dashboard se jodein")
+            .setMessage("Dashboard → Phones pe QR aur uske neeche code dikhta hai. QR scan karein, ya code type karein.")
+            .setPositiveButton("QR scan karein") { _, _ -> startQrScanner() }
+            .setNeutralButton("Code daalein") { _, _ -> showPairCodeDialog() }
+            .setNegativeButton("Baad mein", null)
+            .show()
+    }
+
+    private fun startQrScanner() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(this, options).startScan()
-            .addOnSuccessListener { barcode ->
-                val invite = barcode.rawValue?.let(GatewayPairing::parse)
-                if (invite == null) toast("That QR code isn't from a VaaniFlow dashboard") else pairWith(invite)
+        runCatching {
+            GmsBarcodeScanning.getClient(this, options).startScan()
+                .addOnSuccessListener { barcode ->
+                    val invite = barcode.rawValue?.let(GatewayPairing::parse)
+                    if (invite == null) toast("Ye QR VaaniFlow dashboard ka nahi hai") else pairWith(invite)
+                }
+                .addOnCanceledListener { }
+                .addOnFailureListener {
+                    // The Google scanner needs Play services (and sometimes a download): type the code instead.
+                    toast("Scanner nahi chala. Code type kar dijiye.")
+                    showPairCodeDialog()
+                }
+        }.onFailure {
+            toast("Scanner nahi chala. Code type kar dijiye.")
+            showPairCodeDialog()
+        }
+    }
+
+    /** Server address (remembered) + the 8-letter code from the dashboard's Phones page. */
+    private fun showPairCodeDialog() {
+        val prefs = getSharedPreferences("pairing", MODE_PRIVATE)
+        val saved = prefs.getString("server", null) ?: configStore.load().wsUrl
+            .takeIf { it.isNotBlank() }
+            ?.replaceFirst(Regex("^ws"), "http")
+            ?.replace(Regex("/v1/device-channel/?$"), "")
+            .orEmpty()
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val server = android.widget.EditText(this).apply {
+            hint = "Server address, jaise 32teeth.apps.bot-hosting.cloud"
+            setText(saved)
+            inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        val code = android.widget.EditText(this).apply {
+            hint = "Code, jaise ABCD 2345"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            isSingleLine = true
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(android.widget.TextView(context).apply { text = "Server address (dashboard ka address)" })
+            addView(server)
+            addView(android.widget.TextView(context).apply { text = "Code (dashboard → Phones pe QR ke neeche, 10 minute chalta hai)"; setPadding(0, pad / 2, 0, 0) })
+            addView(code)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Code daalkar jodein")
+            .setView(box)
+            .setPositiveButton("Jodein") { _, _ ->
+                val typed = server.text.toString().trim()
+                // The whole vaaniflow://pair link pasted in either box works too.
+                GatewayPairing.parse(typed)?.let { return@setPositiveButton pairWith(it) }
+                GatewayPairing.parse(code.text.toString())?.let { return@setPositiveButton pairWith(it) }
+                val url = normalizeServer(typed)
+                val c = code.text.toString().uppercase().replace(Regex("[^A-Z0-9]"), "")
+                when {
+                    url == null -> { toast("Server address sahi daalein"); showPairCodeDialog() }
+                    c.length < 6 -> { toast("Dashboard wala poora code daalein"); showPairCodeDialog() }
+                    else -> {
+                        prefs.edit().putString("server", url).apply()
+                        pairWith(GatewayPairing.Invite(url, c))
+                    }
+                }
             }
-            .addOnFailureListener { toast("Scanner unavailable: ${it.message}") }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** "32teeth.example.com", "https://32teeth.example.com/console" → "https://32teeth.example.com". */
+    private fun normalizeServer(raw: String): String? {
+        if (raw.isBlank()) return null
+        val withScheme = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+        val uri = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return null
+        val host = uri.host?.takeIf { it.contains('.') || it == "localhost" } ?: return null
+        val port = if (uri.port > 0) ":${uri.port}" else ""
+        return "${uri.scheme}://$host$port"
     }
 
     /** Scanning the QR with the camera app opens vaaniflow://pair?... directly. */
@@ -633,9 +715,9 @@ class DialerActivity : ComponentActivity() {
                 pairingMessage = null
                 result.onSuccess {
                     GatewayRuntime.reconfigure()
-                    toast("Connected to your VaaniFlow workspace")
+                    toast("Jud gaya! Phone ab dashboard se connected hai.")
                     io.execute { LicenseManager.refresh(this); runOnUiThread(::refreshSetup) }
-                }.onFailure { toast("Couldn't connect: ${it.message}") }
+                }.onFailure { toast("Jud nahi paya: ${it.message}. Code 10 minute chalta hai, dashboard pe naya code lekar dobara try karein.") }
                 refreshSetup()
             }
         }

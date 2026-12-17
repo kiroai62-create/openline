@@ -1049,7 +1049,7 @@
   <div class="page-head"><div><h1 class="title">Phones</h1><p class="lede">Link Android phones to this server and watch their health. Phones connect out to the server, on Wi-Fi or mobile data.</p></div></div>
   <section class="panel">
     <div class="pair">
-      <div class="qr"><div class="qr-box" id="qr" aria-label="Pairing QR code">Creating code…</div><div class="code" id="pairCode"></div><div class="muted small" id="pairExpiry"></div></div>
+      <div class="qr"><div class="qr-box" id="qr" aria-label="Pairing QR code">Creating code…</div><div class="code" id="pairCode"></div><div class="small" id="pairServer"></div><div class="muted small" id="pairExpiry"></div></div>
       <div class="steps">
         <h2 style="margin:0 0 12px; font-size:18px">Connect a phone</h2>
         <ol>
@@ -1802,6 +1802,8 @@ async function createCode() {
     const result = await api("/v1/pairing", { method: "POST", body: JSON.stringify(publicUrl ? { publicUrl } : {}) });
     $("qr").innerHTML = result.qrSvg;
     $("pairCode").textContent = result.code.replace(/(.{4})/, "$1 ");
+    // Typed in the app ("Code daalein") when the phone can't scan.
+    $("pairServer").innerHTML = `Server address: <b class="mono">${esc(String(result.publicUrl || "").replace(/^https?:\/\//, ""))}</b>`;
     pairing = { deviceIds: new Set(devices.map((d) => d.id)), expiresAt: Date.parse(result.expiresAt) };
     tickExpiry();
   } catch (error) {
