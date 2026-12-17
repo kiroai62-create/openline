@@ -50,6 +50,35 @@ object HealthNotifier {
         }
     }
 
+    private const val FIXED_ID = 7399
+
+    /** Call audio came back after being down: say so once, so the owner knows Wi-Fi can go off. */
+    fun fixed(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Problems to fix", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(
+            context, FIXED_ID,
+            Intent(context, DialerActivity::class.java).putExtra(DialerActivity.EXTRA_TAB, "assistant").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = "AI ki awaaz phir se chalu hai. Ab Wi-Fi band kar sakte hain, mobile data pe chalta rahega."
+        runCatching {
+            nm.notify(
+                FIXED_ID,
+                Notification.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_vaaniflow)
+                    .setColor(context.getColor(R.color.brand))
+                    .setContentTitle("Theek ho gaya: AI calls ke liye ready")
+                    .setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(30 * 60_000L)
+                    .build(),
+            )
+        }
+    }
+
     /** The user swiped one away: forget it, so the next check puts it back if still broken. */
     @Synchronized
     internal fun dismissed(kind: IssueKind) {
@@ -76,7 +105,7 @@ object HealthNotifier {
             .setColor(context.getColor(R.color.brand))
             .setContentTitle(issue.title)
             .setContentText(issue.summary)
-            .setStyle(Notification.BigTextStyle().bigText("${issue.summary}\n\nHow to fix:\n$steps"))
+            .setStyle(Notification.BigTextStyle().bigText("${issue.summary}\n\nAise theek karein:\n$steps"))
             .setContentIntent(fix)
             .setDeleteIntent(back)
             .addAction(Notification.Action.Builder(null as Icon?, issue.fixLabel, fix).build())

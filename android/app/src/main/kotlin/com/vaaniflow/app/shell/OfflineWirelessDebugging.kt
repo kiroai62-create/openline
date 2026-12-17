@@ -48,16 +48,27 @@ internal object OfflineWirelessDebugging {
         val nudger = Thread({ nudge(context, stop) }, "offline-adb-nudge").apply { start() }
         try {
             val deadline = System.currentTimeMillis() + WINDOW_MS
+            ShellLauncher.step("trying to start Wireless debugging without Wi-Fi")
+            var round = 0
             while (System.currentTimeMillis() < deadline) {
+                round++
                 val connected = runCatching { adb.autoConnect(context, DISCOVERY_TIMEOUT_MS) }
                     .onFailure { Log.d(TAG, "not found yet: ${it.message}") }
                     .getOrDefault(false)
                 if (connected && adb.isConnected) {
-                    Log.i(TAG, "connected to Wireless debugging without Wi-Fi")
+                    ShellLauncher.step("connected to Wireless debugging without Wi-Fi (mDNS)")
                     return true
                 }
                 runCatching { adb.disconnect() }
+                // mDNS needs a network and doesn't work on some phones (Oppo): Wireless debugging
+                // also listens on 127.0.0.1, so look for its port there directly.
+                val on = runCatching { Settings.Global.getInt(context.contentResolver, KEY, 0) == 1 }.getOrDefault(false)
+                if (on && ShellLauncher.scanLoopback(context, adb)) {
+                    ShellLauncher.step("connected to Wireless debugging without Wi-Fi (round $round)")
+                    return true
+                }
             }
+            ShellLauncher.step("Wireless debugging didn't stay on without Wi-Fi")
             Log.w(TAG, "Wireless debugging did not stay up without Wi-Fi")
             return false
         } finally {

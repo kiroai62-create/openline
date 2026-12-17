@@ -50,6 +50,24 @@ class GatewayConnectionService : Service() {
         }
     }
 
+    /**
+     * The owner switched Developer options, USB or Wireless debugging (often following an alert):
+     * check at once, and start call audio when it is down and Wireless debugging just came on.
+     */
+    private val settingsObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            val app = applicationContext
+            com.vaaniflow.app.health.HealthMonitor.checkSoon(app)
+            val launcher = com.vaaniflow.app.shell.ShellLauncher
+            if (!launcher.isPaired(app) || launcher.lastKnownRunning == true || launcher.isStarting) return
+            if (!launcher.wirelessDebuggingOn(app)) return
+            Thread({
+                Thread.sleep(2_000) // let adbd open its port
+                launcher.ensureRunning(app)
+            }, "settings-audio-start").start()
+        }
+    }
+
     /** Checks for problems every minute while the app runs (see HealthMonitor). */
     private val healthTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "health-timer") }
 
@@ -60,6 +78,11 @@ class GatewayConnectionService : Service() {
             { com.vaaniflow.app.health.HealthMonitor.checkSoon(applicationContext) }, 20, 60, java.util.concurrent.TimeUnit.SECONDS,
         )
         runCatching {
+            for (key in listOf("adb_wifi_enabled", android.provider.Settings.Global.ADB_ENABLED, android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED)) {
+                contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(key), false, settingsObserver)
+            }
+        }
+        runCatching {
             getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
                 android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),
                 wifiCallback,
@@ -69,6 +92,7 @@ class GatewayConnectionService : Service() {
 
     override fun onDestroy() {
         healthTimer.shutdownNow()
+        runCatching { contentResolver.unregisterContentObserver(settingsObserver) }
         runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(wifiCallback) }
         com.vaaniflow.app.ai.AiSettings.removeListener(aiListener)
         super.onDestroy()

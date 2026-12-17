@@ -284,7 +284,7 @@ private fun SetupSection(state: HomeState, actions: HomeActions, done: Int) {
 @Composable
 private fun ProblemsSection(issues: List<com.vaaniflow.app.health.Issue>, actions: HomeActions) {
     val cs = MaterialTheme.colorScheme
-    SectionLabel("Needs attention", trailing = "${issues.size}")
+    SectionLabel("Dhyan dein: ye theek karna hai", trailing = "${issues.size}")
     SegmentedGroup(issues.size) { i ->
         val issue = issues[i]
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 10.dp)) {
@@ -303,8 +303,10 @@ private fun ProblemsSection(issues: List<com.vaaniflow.app.health.Issue>, action
             }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-        androidx.compose.material3.TextButton(onClick = actions.checkHealth) { Text("Check again") }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.TextButton(onClick = actions.checkHealth) { Text("Dobara check") }
+        Spacer(Modifier.width(8.dp))
+        Button(onClick = actions.repairAll) { Text("Sab theek karo") }
     }
 }
 

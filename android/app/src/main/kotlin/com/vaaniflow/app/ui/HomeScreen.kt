@@ -127,6 +127,8 @@ class HomeActions(
     val blockedNumbers: () -> List<String> = { emptyList() },
     val fix: (com.vaaniflow.app.health.IssueKind) -> Unit = {},
     val checkHealth: () -> Unit = {},
+    /** Fixes what the app can by itself and guides the owner through the rest, one step at a time. */
+    val repairAll: () -> Unit = {},
 )
 
 /** Opens the in-app contact page (set by HomeScreen, read by any contact row). */

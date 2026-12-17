@@ -18,6 +18,21 @@ Wireless debugging once on Wi-Fi. Nothing else changes on the phone.
 - **Notifications**: the call controls above, a status notification with **Turn AI off/on**, and problem alerts (below). The phone's dialer keeps posting missed calls.
 - **Problem alerts** (`health/`): every minute, on app open and after each call-audio start the app checks everything the AI needs: Android 12+, notifications on, QR connected, server reachable (2 min grace), licence active, phone/contacts/call-log permissions, call-audio setup, helper running (2.5 min grace; "join Wi-Fi once" or "stopped" with the reason), call access (`MANAGE_ONGOING_CALLS`), "Display over other apps" and battery exemption. Each problem gets its own notification with numbered fix steps and a fix button. It stays until the problem is gone; swiped away, it comes back (quietly). Tapping it opens the app straight at the fix (QR scanner, Wi-Fi panel, setup guide, permission prompt, battery or overlay screen, restart/repair). The AI tab lists the same problems under **Needs attention**, other tabs show a banner. The app also fixes some by itself: it restarts call audio (on Wi-Fi or mobile data, with a full no-Wi-Fi start every 20 minutes) and re-grants call access when the phone is idle. With the AI switched off, no alerts are posted.
 
+## Self-repair (app doctor)
+
+`health/HealthMonitor.diagnoseAudio` names the one cause a person has to fix, in order:
+Developer options off → no Wi-Fi after a restart → Wireless debugging off (when the app can't
+switch it on itself) → whatever the last start reported. Every problem is a notification and a
+card in the AI tab, in simple Hinglish, with numbered steps and one button that opens the exact
+screen; **Sab theek karo** walks through them one by one. The app fixes by itself where it can:
+starts call audio as soon as Wi-Fi joins or Wireless debugging is switched on (settings
+observer in the background service), retries every 2 minutes, tries the no-Wi-Fi start every
+20 minutes (now also finding the port on 127.0.0.1 without mDNS), re-grants call access and the
+settings permission without restarting the helper (`ShellLauncher.repairPermissions`), and posts
+"Theek ho gaya" when audio is back. A **SETTINGS_PERMISSION** alert asks Oppo/Realme/OnePlus
+owners to turn on *Disable permission monitoring* (Xiaomi: *USB debugging (Security settings)*),
+without which the app can't repair itself after a restart.
+
 ## Wi-Fi only once
 
 The call-audio helper is started through the phone's own adbd (Wireless debugging), which Android

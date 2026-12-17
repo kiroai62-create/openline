@@ -177,6 +177,9 @@ class DialerActivity : ComponentActivity() {
         loadPhoneData()
         refreshSetup()
         refreshAudioStatus()
+        // Back from Developer options (e.g. "Disable permission monitoring" just turned on): take
+        // the permissions the app needs to repair itself later.
+        if (ShellLauncher.isPaired(this) && !ShellLauncher.canSelfRepair(this)) audioCheck.execute { ShellLauncher.repairPermissions(applicationContext) }
         if (LicenseManager.hasKey(this)) io.execute { LicenseManager.refresh(this); runOnUiThread(::refreshSetup) }
         handler.post(ticker)
         HealthMonitor.addListener(healthListener)
@@ -212,7 +215,7 @@ class DialerActivity : ComponentActivity() {
         requestPermissions = { requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS) },
         setup = SetupActions(
             scanQr = ::scanPairingQr,
-            audio = { if (audioStatus == CallAudioBridge.Status.STOPPED) restartAudio() else startAudioSetup() },
+            audio = { if (audioStatus == CallAudioBridge.Status.STOPPED) fix(HealthMonitor.diagnoseAudio(this).kind) else startAudioSetup() },
             battery = ::requestBackgroundRunning,
             saveAdvanced = { ws, id, token ->
                 configStore.save(GatewayConfig(wsUrl = ws, deviceId = id, deviceToken = token))
@@ -246,7 +249,8 @@ class DialerActivity : ComponentActivity() {
         },
         blockedNumbers = { com.vaaniflow.app.data.Blocking.list(this) },
         fix = ::fix,
-        checkHealth = { HealthMonitor.checkSoon(this); toast("Checking…") },
+        checkHealth = { HealthMonitor.checkSoon(this); toast("Check kar raha hai…") },
+        repairAll = ::repairAll,
     )
 
     // ---- problems -------------------------------------------------------------------------
@@ -275,16 +279,56 @@ class DialerActivity : ComponentActivity() {
             }
             IssueKind.PERMISSIONS -> requestPermissions(PHONE_PERMISSIONS.toTypedArray(), REQUEST_PERMISSIONS)
             IssueKind.AUDIO_SETUP -> startAudioSetup()
-            IssueKind.AUDIO_NEEDS_WIFI -> openWifiSettings()
-            IssueKind.AUDIO_STOPPED -> restartAudio()
-            IssueKind.CALLS_ACCESS -> {
-                if (!com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) toast("Repairing. If it doesn't work, connect to Wi-Fi and tap Repair again.") else toast("Repairing call access…")
-                restartAudio()
+            IssueKind.AUDIO_NEEDS_WIFI -> {
+                if (ShellLauncher.wifiConnected(this)) restartAudio()
+                else { openWifiSettings(); toast("Kisi bhi Wi-Fi se jodein. Judte hi app khud chalu ho jayega.") }
             }
+            IssueKind.DEV_OPTIONS_OFF -> { openAudioSetupScreen(devOn = false); toast("Build number pe 7 baar tap karein, phir wapas aayein") }
+            IssueKind.WIRELESS_DEBUGGING_OFF -> { openAudioSetupScreen(devOn = true); toast("Wireless debugging on karein, phir wapas aayein") }
+            IssueKind.SETTINGS_PERMISSION -> {
+                if (ShellLauncher.isColorOs() || ShellLauncher.isXiaomi()) {
+                    openDeveloperOptions()
+                    toast(if (ShellLauncher.isColorOs()) "\"Disable permission monitoring\" on karein, phir wapas aayein" else "\"USB debugging (Security settings)\" on karein, phir wapas aayein")
+                } else repairPermissionsNow()
+            }
+            IssueKind.AUDIO_STOPPED -> restartAudio()
+            IssueKind.CALLS_ACCESS -> repairPermissionsNow()
             IssueKind.BATTERY -> requestBackgroundRunning()
             IssueKind.OVERLAY -> runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
                 .onFailure { toast("Open Settings, then Apps, then VaaniFlow, then Display over other apps") }
         }
+    }
+
+    /** "Sab theek karo": the first problem, fixed by the app or opened for the owner; the rest follow. */
+    private fun repairAll() {
+        val issues = HealthMonitor.issues
+        if (issues.isEmpty()) {
+            HealthMonitor.checkSoon(this)
+            return toast("Sab theek hai. AI calls ke liye ready.")
+        }
+        // Permissions the app can take back by itself go along in the background.
+        if (issues.any { it.kind == IssueKind.CALLS_ACCESS || it.kind == IssueKind.SETTINGS_PERMISSION } && issues.first().kind != IssueKind.SETTINGS_PERMISSION) {
+            audioCheck.execute { ShellLauncher.repairPermissions(applicationContext) }
+        }
+        val top = issues.first()
+        toast("Step 1 of ${issues.size}: ${top.title}")
+        fix(top.kind)
+    }
+
+    private fun repairPermissionsNow() {
+        toast("Theek kar raha hai…")
+        audioCheck.execute {
+            val ok = ShellLauncher.repairPermissions(applicationContext)
+            runOnUiThread {
+                if (ok) toast("Ho gaya.")
+                else { toast("Abhi nahi ho paya. AI awaaz chalu kar raha hai…"); restartAudio() }
+            }
+        }
+    }
+
+    private fun openDeveloperOptions() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("Settings kholein aur \"Developer options\" search karein") }
     }
 
     private fun openNotificationSettings() {
@@ -318,10 +362,15 @@ class DialerActivity : ComponentActivity() {
             // Seeing calls next to the phone's own dialer (MANAGE_ONGOING_CALLS) needs Android 12.
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> Triple(false, "AI calls need Android 12 or newer on this phone.", null)
             else -> when (audioStatus) {
-                null -> Triple(false, "Checking…", null)
-                CallAudioBridge.Status.READY -> Triple(true, "Ready. AI calls stream silently to VaaniFlow.", null)
-                CallAudioBridge.Status.STOPPED -> if (ShellLauncher.isStarting) Triple(false, "Starting… ${ShellLauncher.currentStep() ?: ""}".trim(), null) else if (needsWifi && !com.vaaniflow.app.shell.ShellLauncher.wifiConnected(this)) Triple(false, "Stopped. Tap Start to try without Wi-Fi (up to 2 minutes), or join any Wi-Fi once.", "Start") else Triple(false, ShellLauncher.lastReason()?.let { "Set up, but stopped: $it. Tap Start to try again." } ?: "Set up, but stopped. Tap Start.", "Start")
-                CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, "One-time setup on Wi-Fi so the AI can talk on calls. We guide you step by step.", "Set up")
+                null -> Triple(false, "Check kar raha hai…", null)
+                CallAudioBridge.Status.READY -> Triple(true, "Chalu hai. AI calls pe baat kar sakta hai.", null)
+                CallAudioBridge.Status.STOPPED ->
+                    if (ShellLauncher.isStarting) Triple(false, "Chalu ho raha hai: ${ShellLauncher.friendlyStep()}… (1-2 minute)", null)
+                    else {
+                        val issue = HealthMonitor.diagnoseAudio(this)
+                        Triple(false, "Band hai: ${issue.title}. ${issue.steps.firstOrNull() ?: ""}", "Theek karo")
+                    }
+                CallAudioBridge.Status.SETUP_REQUIRED -> Triple(false, if (ShellLauncher.wasEverPaired(this)) "Pairing toot gayi. Wi-Fi pe ek baar dobara pair karein, hum step by step batayenge." else "Ek baar ka setup, Wi-Fi pe. Hum step by step batayenge.", "Set up")
             }
         }
         home = home.copy(
@@ -425,15 +474,15 @@ class DialerActivity : ComponentActivity() {
         wifiPromptShown = true
         val wifiOn = runCatching { getSystemService(WifiManager::class.java).isWifiEnabled }.getOrDefault(false)
         wifiDialog = AlertDialog.Builder(this)
-            .setTitle("Connect to a Wi-Fi network")
+            .setTitle("Ek baar Wi-Fi se jodein")
             .setMessage(
-                (if (wifiOn) "Wi-Fi is on, but the phone isn't connected to a network yet. " else "") +
-                    "VaaniFlow starts its AI call-audio helper through Android's Wireless debugging, which normally runs only on Wi-Fi. " +
-                    "Join any network for a moment (a hotspot works too). After that, AI calls work on mobile data. " +
-                    "After a restart the app also tries to start it without Wi-Fi by itself.",
+                (if (wifiOn) "Wi-Fi on hai, par kisi network se juda nahi hai. " else "") +
+                    "Phone restart hone ke baad AI ki awaaz chalu karne ke liye ek baar Wi-Fi chahiye. " +
+                    "Kisi bhi Wi-Fi se jodein, doosre phone ka hotspot bhi chalega (internet zaroori nahi). " +
+                    "Judte hi app khud chalu ho jayega, phir Wi-Fi band kar sakte hain.",
             )
-            .setPositiveButton("Open Wi-Fi") { _, _ -> openWifiSettings() }
-            .setNegativeButton("Not now", null)
+            .setPositiveButton("Wi-Fi kholo") { _, _ -> openWifiSettings() }
+            .setNegativeButton("Baad mein", null)
             .show()
     }
 
@@ -442,13 +491,12 @@ class DialerActivity : ComponentActivity() {
         if (isFinishing) return
         val steps = ShellLauncher.lastLog.joinToString("\n")
         val text = "Reason: $reason\n\n$steps\n\nApp ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}"
+        val issue = HealthMonitor.diagnoseAudio(this)
+        val todo = issue.steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
         AlertDialog.Builder(this)
-            .setTitle("AI call audio didn't start")
-            .setMessage(
-                text + "\n\nTry: Developer options → turn Wireless debugging off and on, tap Start again." +
-                    (if (ShellLauncher.isColorOs()) " On Oppo, Realme and OnePlus also turn on \"Disable permission monitoring\" in Developer options." else "") +
-                    " Still failing: tap Set up and pair again.",
-            )
+            .setTitle("AI ki awaaz chalu nahi hui")
+            .setMessage("${issue.title}\n\nKaaran: ${ShellLauncher.friendly(reason)}\n\nAise theek karein:\n$todo\n\nSupport ke liye details (Copy dabakar WhatsApp pe bhejein):\n$text")
+            .setNeutralButton(issue.fixLabel) { _, _ -> fix(issue.kind) }
             .setPositiveButton("Copy details") { _, _ ->
                 getSystemService(android.content.ClipboardManager::class.java)
                     .setPrimaryClip(android.content.ClipData.newPlainText("VaaniFlow call audio", text))

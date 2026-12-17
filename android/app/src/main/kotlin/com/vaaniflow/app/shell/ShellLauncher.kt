@@ -56,12 +56,79 @@ object ShellLauncher {
 
     fun isPaired(context: Context): Boolean = prefs(context).getBoolean(KEY_PAIRED, false)
 
+    /** Paired at some point (so "not paired" now means the phone forgot it). */
+    fun wasEverPaired(context: Context): Boolean = prefs(context).getBoolean(KEY_EVER_PAIRED, false) || isPaired(context)
+
+    // ---- what the phone's settings allow, for the problem alerts ----
+
+    fun devOptionsOn(context: Context): Boolean =
+        runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1 }.getOrDefault(true)
+
+    fun wirelessDebuggingOn(context: Context): Boolean =
+        runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI_ENABLED, 0) == 1 }.getOrDefault(false)
+
+    /** The app may switch Wireless debugging on by itself (and start without Wi-Fi). */
+    fun canSelfRepair(context: Context): Boolean =
+        context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+    fun isXiaomi(): Boolean = Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")
+
+    /** A start step or failure reason in words clinic staff understand. */
+    fun friendly(text: String): String {
+        val t = text.lowercase()
+        return when {
+            "no wi-fi" in t || "needswifi" in t -> "Wi-Fi nahi hai; bina Wi-Fi ke koshish ho rahi hai"
+            "already in progress" in t -> "pehle se chalu ho raha hai"
+            "paired again" in t || "pairingrequired" in t -> "pairing dobara karni hogi"
+            "not reachable" in t || "mdns" in t || "port scan" in t || "using wireless debugging" in t -> "Wireless debugging nahi mil raha"
+            "timed out" in t -> "bahut der lagi (Wireless debugging jawab nahi de raha)"
+            "cancelled" in t -> "rok diya gaya"
+            "usb debugging on" in t -> "phone ki settings set kar raha hai"
+            "without wi-fi" in t -> "bina Wi-Fi ke koshish ho rahi hai"
+            "connected to" in t -> "jud gaya, permission le raha hai"
+            "refused the settings permission" in t -> "phone ne ek permission nahi di"
+            "permissions granted" in t || "copied" in t || "launch output" in t -> "AI awaaz chalu kar raha hai"
+            "stopped right after" in t || "adbd restarted" in t -> "phone ne debugging restart kiya, dobara koshish"
+            "did not start" in t -> "AI awaaz ka helper chalu nahi hua"
+            "retrying" in t -> "dobara koshish kar raha hai"
+            "tcp mode" in t -> "Wi-Fi ke bina chalne ki tayyari"
+            "running" in t -> "chalu ho gaya"
+            else -> "chalu ho raha hai"
+        }
+    }
+
+    /** The current start step in plain words. */
+    fun friendlyStep(): String = currentStep()?.let(::friendly) ?: "chalu ho raha hai"
+
+    /**
+     * Grants the app's permissions again (settings permission, call access, overlay) without
+     * restarting the audio helper. Used when the owner turned on "Disable permission monitoring"
+     * or Android took call access away. Off the main thread.
+     */
+    fun repairPermissions(context: Context): Boolean {
+        if (!isPaired(context) || !lock.tryLock()) return false
+        val adb = GatewayAdbManager.get(context)
+        return try {
+            prepare()
+            val ok = adb.isConnected || connectLoopback(adb) || (wifiConnected(context) && connectWireless(context, adb))
+            if (ok) grantSelfPermissions(context, adb)
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "permission repair failed", e)
+            runCatching { adb.disconnect() }
+            false
+        } finally {
+            lock.unlock()
+            com.vaaniflow.app.health.HealthMonitor.checkSoon(context)
+        }
+    }
+
     /** One-time pairing with the 6-digit code from "Pair device with pairing code". */
     fun pair(context: Context, port: Int, code: String) {
         cancel(context) // a stuck or long start must not block the start after pairing
         prepare()
         check(GatewayAdbManager.get(context).pair("127.0.0.1", port, code.trim())) { "pairing rejected" }
-        prefs(context).edit().putBoolean(KEY_PAIRED, true).apply()
+        prefs(context).edit().putBoolean(KEY_PAIRED, true).putBoolean(KEY_EVER_PAIRED, true).apply()
     }
 
     /**
@@ -83,7 +150,7 @@ object ShellLauncher {
         private set
     private val log = mutableListOf<String>()
 
-    private fun step(text: String) {
+    internal fun step(text: String) {
         Log.i(TAG, text)
         val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         synchronized(log) { log += "$time $text" }
@@ -145,6 +212,7 @@ object ShellLauncher {
             }
             lastLog = synchronized(log) { log.toList() }
             if (result != Result.Running) Log.w(TAG, "shell server not running: $result")
+            if (result == Result.Running && lastKnownRunning == false) com.vaaniflow.app.health.HealthNotifier.fixed(context)
             lastKnownRunning = result == Result.Running
             // "Needs Wi-Fi" from a quick check is expected while a fuller attempt may follow.
             if (result != Result.NeedsWifi || tryOffline || lastResult == null) lastResult = result
@@ -359,7 +427,7 @@ object ShellLauncher {
     }
 
     /** Open TCP ports on 127.0.0.1 in the ephemeral range, then an adb handshake on each. */
-    private fun scanLoopback(context: Context, adb: GatewayAdbManager): Boolean {
+    internal fun scanLoopback(context: Context, adb: GatewayAdbManager): Boolean {
         val started = System.currentTimeMillis()
         val open = java.util.concurrent.ConcurrentSkipListSet<Int>()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
@@ -529,6 +597,7 @@ object ShellLauncher {
 
     private const val KEY_PAIRED = "paired"
     private const val KEY_TLS_PORT = "tls_port"
+    private const val KEY_EVER_PAIRED = "ever_paired"
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
     /** "Disable adb authorization timeout" in Developer options when 0. */
     private const val ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"

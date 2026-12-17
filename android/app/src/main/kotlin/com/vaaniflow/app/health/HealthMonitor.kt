@@ -33,7 +33,7 @@ object HealthMonitor {
     private const val OFFLINE_GRACE_MS = 2 * 60_000L
     private const val AUDIO_GRACE_MS = 150_000L
     private const val AUTO_START_EVERY_MS = 2 * 60_000L
-    private const val AUTO_REPAIR_EVERY_MS = 10 * 60_000L
+    private const val PERMISSION_REPAIR_EVERY_MS = 3 * 60_000L
     /** Without Wi-Fi a full start takes up to two minutes (local hotspot): not too often. */
     private const val OFFLINE_START_EVERY_MS = 20 * 60_000L
     private const val ONGOING_CALLS = "android.permission.MANAGE_ONGOING_CALLS"
@@ -108,7 +108,8 @@ object HealthMonitor {
 
         val adbPaired = ShellLauncher.isPaired(context)
         if (!adbPaired) {
-            out += Issues.audioSetup
+            out += if (!ShellLauncher.devOptionsOn(context) && ShellLauncher.wasEverPaired(context)) Issues.devOptionsOff
+            else Issues.audioSetup(again = ShellLauncher.wasEverPaired(context))
             audioDownSince = null
         } else {
             val running = CallAudioBridge.status(context) == CallAudioBridge.Status.READY
@@ -116,18 +117,34 @@ object HealthMonitor {
                 audioDownSince = null
             } else {
                 val since = audioDownSince ?: now.also { audioDownSince = it }
-                if (now - since > AUDIO_GRACE_MS) {
-                    out += when (val last = ShellLauncher.lastResult) {
-                        is ShellLauncher.Result.Failed -> Issues.audioStopped(last.reason)
-                        else -> if (ShellLauncher.wifiConnected(context)) Issues.audioStopped(null) else Issues.audioNeedsWifi
-                    }
-                }
+                // Clear causes show at once; a start in progress gets its time first.
+                val starting = ShellLauncher.isStarting
+                val known = ShellLauncher.lastResult != null && !starting
+                if (!starting && (known || now - since > AUDIO_GRACE_MS)) out += diagnoseAudio(context)
             }
             if (!ongoingCallsAllowed(context)) out += Issues.callsAccess
+            if (!ShellLauncher.canSelfRepair(context)) out += Issues.settingsPermission()
             if (!Settings.canDrawOverlays(context)) out += Issues.overlay
         }
         if (!context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)) out += Issues.battery
         return out.sortedBy { it.kind.ordinal }
+    }
+
+    /**
+     * Why call audio is down, in the order a person has to fix it: Developer options, a network
+     * for Wireless debugging, Wireless debugging itself, then whatever the last start said.
+     */
+    fun diagnoseAudio(context: Context): Issue {
+        val wifi = ShellLauncher.wifiConnected(context)
+        val selfRepair = ShellLauncher.canSelfRepair(context)
+        val last = ShellLauncher.lastResult
+        return when {
+            !ShellLauncher.devOptionsOn(context) -> Issues.devOptionsOff
+            !wifi -> Issues.audioNeedsWifi(autoTry = selfRepair)
+            !selfRepair && !ShellLauncher.wirelessDebuggingOn(context) -> Issues.wirelessDebuggingOff
+            last is ShellLauncher.Result.Failed -> Issues.audioStopped(last.reason)
+            else -> Issues.audioStopped(null)
+        }
     }
 
     /** Telecom shows us the calls only with this app-op (same check as Telecom's own). */
@@ -155,10 +172,11 @@ object HealthMonitor {
             val offline = idle && !ShellLauncher.wifiConnected(context) && now - lastOfflineStart > OFFLINE_START_EVERY_MS
             if (offline) lastOfflineStart = now
             healer.execute { Log.i(TAG, "auto start call audio (offline=$offline): ${ShellLauncher.ensureRunning(context, tryOffline = offline)}") }
-        } else if (found.any { it.kind == IssueKind.CALLS_ACCESS } && idle && now - lastAutoRepair > AUTO_REPAIR_EVERY_MS) {
-            // A fresh start of the helper re-runs the grants (needs a reachable adbd).
+        } else if (found.any { it.kind == IssueKind.CALLS_ACCESS || it.kind == IssueKind.SETTINGS_PERMISSION } && idle && now - lastAutoRepair > PERMISSION_REPAIR_EVERY_MS) {
+            // Grants again over adb without restarting the helper; e.g. right after the owner
+            // turned on "Disable permission monitoring".
             lastAutoRepair = now
-            CallAudioBridge.restart(context) { Log.i(TAG, "auto repair call access: $it") }
+            healer.execute { Log.i(TAG, "auto repair permissions: ${ShellLauncher.repairPermissions(context)}") }
         }
     }
 }
